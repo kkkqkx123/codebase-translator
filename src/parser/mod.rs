@@ -95,9 +95,10 @@ use tracing::{debug, info};
 pub struct ParserFactory;
 
 impl ParserFactory {
-    /// Create parser coordinator
-    /// Uses with_parser_config to allow all content to pass through the parser level filter.
-    /// Language filtering is handled at the translation unit level based on source_langs.
+    /// Create parser coordinator from the project configuration.
+    ///
+    /// The project filter, source languages and extraction settings are applied
+    /// here so that `verify` and `translate` use the same rules.
     pub fn create(project_config: &ProjectConfig) -> Result<ParserCoordinator> {
         info!(
             extract_comments = project_config.extraction.comments,
@@ -115,9 +116,7 @@ impl ParserFactory {
             trim_content: true,
         };
 
-        // Use with_parser_config to allow all content to pass through the parser filter
-        // Language filtering will be applied at the translation unit level
-        let parser = ParserCoordinator::with_parser_config(parser_config)?;
+        let parser = ParserCoordinator::from_project_config(parser_config, project_config)?;
         debug!("Parser coordinator created successfully");
         Ok(parser)
     }

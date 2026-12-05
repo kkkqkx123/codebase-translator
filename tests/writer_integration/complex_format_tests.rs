@@ -191,7 +191,7 @@ fn main() {
             5,
             52,
         ),
-        create_translation_unit("5", "Bottom comment", 9, 1, 15),
+        create_translation_unit("5", "Bottom comment", 10, 1, 15),
     ];
 
     units[0].set_translated("顶部注释");

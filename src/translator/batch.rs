@@ -52,7 +52,7 @@ impl TranslatorEntry {
 
     fn increment_failure(&self) {
         let count = self.failure_count.fetch_add(1, Ordering::Relaxed) + 1;
-        if count >= 1 {
+        if count >= 3 {
             self.mark_unhealthy();
         }
     }
@@ -79,7 +79,12 @@ pub struct BatchTranslator {
     limit_policy: LimitPolicy,
     shared_stats: Option<Arc<SharedStats>>,
     batch_size: usize,
-    api_call_count: AtomicU64,
+}
+
+struct ChunkOutcome {
+    responses: Vec<TranslateResponse>,
+    successful: usize,
+    failures: Vec<String>,
 }
 
 impl BatchTranslator {
@@ -137,7 +142,6 @@ impl BatchTranslator {
             limit_policy,
             shared_stats,
             batch_size: options.batch_size.max(1),
-            api_call_count: AtomicU64::new(0),
         }
     }
 
@@ -199,6 +203,9 @@ impl BatchTranslator {
         if healthy_translators.is_empty() {
             // If no healthy translators, try all translators
             let total = self.translators.len();
+            if total == 0 {
+                return None;
+            }
             let index = self.current_index.fetch_add(1, Ordering::Relaxed) as usize % total;
             return self.translators.get(index);
         }
@@ -251,8 +258,7 @@ impl BatchTranslator {
         let mut failed_count: usize = 0;
         let mut total_chars = 0;
         let mut total_latency_ms = 0u64;
-
-        self.api_call_count.store(0, Ordering::Relaxed);
+        let api_calls = AtomicU64::new(0);
 
         // Process texts in batches
         let chunks: Vec<&[String]> = texts.chunks(self.batch_size).collect();
@@ -271,7 +277,7 @@ impl BatchTranslator {
             total_chars += batch_chars;
 
             // Acquire semaphore permit for concurrency control
-            let permit = self.semaphore.clone().acquire_owned().await.map_err(|e| {
+            let _permit = self.semaphore.clone().acquire_owned().await.map_err(|e| {
                 error!(error = %e, "Failed to acquire semaphore");
                 TranslateError::Translation(format!("Failed to acquire semaphore: {}", e))
             })?;
@@ -285,63 +291,29 @@ impl BatchTranslator {
             }
 
             // Translate the batch
-            let batch_result = self
-                .translate_batch_chunk(batch, source_lang, target_lang)
+            let outcome = self
+                .translate_batch_chunk(batch, source_lang, target_lang, &api_calls)
                 .await;
 
             let batch_latency = batch_start.elapsed().as_millis() as u64;
             total_latency_ms += batch_latency;
 
-            match batch_result {
-                Ok(batch_responses) => {
-                    for response in batch_responses {
-                        if response.translated_text != response.original_text {
-                            success_count += 1;
-                        } else {
-                            // If translation returned same text, count as success but log warning
-                            debug!("Translation returned same text");
-                            success_count += 1;
-                        }
-                        results.push(response);
-                    }
-                    debug!(
-                        batch_idx = batch_idx + 1,
-                        expected_batches = expected_batches,
-                        batch_size = batch.len(),
-                        "Batch completed successfully"
-                    );
-                }
-                Err(e) => {
-                    error!(
-                        batch_idx = batch_idx + 1,
-                        expected_batches = expected_batches,
-                        error = %e,
-                        "Batch translation failed"
-                    );
-                    errors.push(format!("Batch {}: {}", batch_idx + 1, e));
+            success_count += outcome.successful;
+            failed_count += outcome.failures.len();
+            errors.extend(outcome.failures);
+            results.extend(outcome.responses);
 
-                    // For failed batch, add fallback responses for each text
-                    for text in batch.iter() {
-                        results.push(TranslateResponse {
-                            original_text: text.clone(),
-                            translated_text: text.clone(),
-                            source_lang: source_lang.to_string(),
-                            target_lang: target_lang.to_string(),
-                            alternatives: Vec::new(),
-                        });
-                        failed_count += 1;
-                    }
-                }
-            }
-
-            drop(permit);
+            debug!(
+                batch_idx = batch_idx + 1,
+                expected_batches = expected_batches,
+                batch_size = batch.len(),
+                successful = outcome.successful,
+                "Batch completed"
+            );
         }
 
-        // Adjust success_count to not double count (it was counting per text, but we need to subtract failed)
-        success_count = success_count.saturating_sub(failed_count);
-
         let processing_time = start_time.elapsed().as_millis() as u64;
-        let actual_api_calls = self.api_call_count.load(Ordering::Relaxed) as usize;
+        let actual_api_calls = api_calls.load(Ordering::Relaxed) as usize;
         let average_latency_ms = if actual_api_calls > 0 {
             total_latency_ms as f64 / actual_api_calls as f64
         } else {
@@ -382,16 +354,32 @@ impl BatchTranslator {
         texts: &[String],
         source_lang: &str,
         target_lang: &str,
-    ) -> Result<Vec<TranslateResponse>> {
+        api_calls: &AtomicU64,
+    ) -> ChunkOutcome {
         let mut responses = Vec::with_capacity(texts.len());
+        let mut successful = 0usize;
+        let mut failures = Vec::new();
 
         // Try to translate the entire batch at once
         match self
-            .translate_batch_request(texts, source_lang, target_lang)
+            .translate_batch_request(texts, source_lang, target_lang, api_calls)
             .await
         {
+            Ok(batch_responses) if batch_responses.len() == texts.len() => {
+                successful = batch_responses.len();
+                responses.extend(batch_responses);
+                return ChunkOutcome {
+                    responses,
+                    successful,
+                    failures,
+                };
+            }
             Ok(batch_responses) => {
-                return Ok(batch_responses);
+                warn!(
+                    expected = texts.len(),
+                    actual = batch_responses.len(),
+                    "Translator returned an unexpected number of results, falling back to individual translations"
+                );
             }
             Err(e) => {
                 warn!(
@@ -399,36 +387,43 @@ impl BatchTranslator {
                     batch_size = texts.len(),
                     "Batch translation failed, falling back to individual translations"
                 );
+            }
+        }
 
-                // Fallback: translate each text individually
-                for text in texts {
-                    match self
-                        .translate_with_retry(text, source_lang, target_lang)
-                        .await
-                    {
-                        Ok(response) => {
-                            responses.push(response);
-                        }
-                        Err(e) => {
-                            error!(
-                                error = %e,
-                                text_length = text.len(),
-                                "Individual translation failed"
-                            );
-                            responses.push(TranslateResponse {
-                                original_text: text.clone(),
-                                translated_text: text.clone(),
-                                source_lang: source_lang.to_string(),
-                                target_lang: target_lang.to_string(),
-                                alternatives: Vec::new(),
-                            });
-                        }
-                    }
+        // Fallback: translate each text individually
+        for text in texts {
+            match self
+                .translate_with_retry(text, source_lang, target_lang, api_calls)
+                .await
+            {
+                Ok(response) => {
+                    successful += 1;
+                    responses.push(response);
+                }
+                Err(e) => {
+                    let preview: String = text.chars().take(80).collect();
+                    error!(
+                        error = %e,
+                        text_length = text.len(),
+                        "Individual translation failed"
+                    );
+                    failures.push(format!("{}: {}", preview, e));
+                    responses.push(TranslateResponse {
+                        original_text: text.clone(),
+                        translated_text: text.clone(),
+                        source_lang: source_lang.to_string(),
+                        target_lang: target_lang.to_string(),
+                        alternatives: Vec::new(),
+                    });
                 }
             }
         }
 
-        Ok(responses)
+        ChunkOutcome {
+            responses,
+            successful,
+            failures,
+        }
     }
 
     /// Send a batch translation request to the translator
@@ -437,6 +432,7 @@ impl BatchTranslator {
         texts: &[String],
         source_lang: &str,
         target_lang: &str,
+        api_calls: &AtomicU64,
     ) -> Result<Vec<TranslateResponse>> {
         // Select translator with priority: DeepLX > Tencent > LLM
         // DeepLX and Tencent handle placeholders well naturally
@@ -454,7 +450,7 @@ impl BatchTranslator {
         let start_time = Instant::now();
         let batch_chars: usize = texts.iter().map(|t| t.len()).sum();
 
-        self.api_call_count.fetch_add(1, Ordering::Relaxed);
+        api_calls.fetch_add(1, Ordering::Relaxed);
 
         match entry
             .translator
@@ -509,11 +505,18 @@ impl BatchTranslator {
         text: &str,
         source_lang: &str,
         target_lang: &str,
+        api_calls: &AtomicU64,
     ) -> Result<TranslateResponse> {
         let mut last_error = None;
         let mut attempted_translators = std::collections::HashSet::new();
         let start_time = Instant::now();
         let mut final_translator_type: Option<String> = None;
+
+        if self.translators.is_empty() {
+            return Err(TranslateError::Translation(
+                "No translator available".to_string(),
+            ));
+        }
 
         // Check if text contains placeholder patterns
         let has_placeholders = Self::contains_placeholder_patterns(text);
@@ -522,28 +525,32 @@ impl BatchTranslator {
             // Check character limit and split if needed
             if self.limit_policy.max_char_count > 0 && text.len() > self.limit_policy.max_char_count
             {
-                return Box::pin(self.translate_with_split(text, source_lang, target_lang)).await;
+                return Box::pin(self.translate_with_split(
+                    text,
+                    source_lang,
+                    target_lang,
+                    api_calls,
+                ))
+                .await;
             }
 
-            // Select a translator that hasn't been attempted yet
-            // Priority: DeepLX > Tencent > LLM (DeepLX/Tencent handle placeholders well)
-            let entry = loop {
-                let candidate = self.select_translator_internal(has_placeholders);
-                match candidate {
-                    Some(e) if !attempted_translators.contains(&e.name) => break e,
-                    Some(_) => {
-                        // This translator was already attempted, try next
-                        if attempted_translators.len() >= self.translators.len() {
-                            break candidate.unwrap();
-                        }
-                        continue;
-                    }
-                    None => {
-                        return Err(TranslateError::Translation(
-                            "No translator available".to_string(),
-                        ));
-                    }
-                }
+            // Select a translator that has not been attempted yet.
+            // Prefer the configured priority, then fall back to any unattempted
+            // translator so this loop can never spin forever on a healthy but
+            // already-attempted provider.
+            let entry = match self
+                .select_translator_internal(has_placeholders)
+                .filter(|entry| !attempted_translators.contains(&entry.name))
+            {
+                Some(entry) => entry,
+                None => match self
+                    .translators
+                    .iter()
+                    .find(|entry| !attempted_translators.contains(&entry.name))
+                {
+                    Some(entry) => entry,
+                    None => break,
+                },
             };
 
             attempted_translators.insert(entry.name.clone());
@@ -556,7 +563,7 @@ impl BatchTranslator {
                 "Attempting translation"
             );
 
-            self.api_call_count.fetch_add(1, Ordering::Relaxed);
+            api_calls.fetch_add(1, Ordering::Relaxed);
 
             match entry
                 .translator
@@ -627,13 +634,14 @@ impl BatchTranslator {
         text: &str,
         source_lang: &str,
         target_lang: &str,
+        api_calls: &AtomicU64,
     ) -> Result<TranslateResponse> {
         let chunks = self.split_text_hierarchical(text);
         let mut translated_chunks = Vec::with_capacity(chunks.len());
 
         for chunk in chunks {
             let result = self
-                .translate_with_retry(&chunk, source_lang, target_lang)
+                .translate_with_retry(&chunk, source_lang, target_lang, api_calls)
                 .await?;
             translated_chunks.push(result.translated_text);
         }
@@ -667,7 +675,11 @@ impl BatchTranslator {
 
             if trimmed.len() <= max_chars {
                 // Paragraph fits, add it directly
-                if !chunks.is_empty() && !chunks.last().unwrap().ends_with("\n\n") {
+                if chunks
+                    .last()
+                    .map(|chunk| !chunk.ends_with("\n\n"))
+                    .unwrap_or(false)
+                {
                     chunks.push("\n\n".to_string());
                 }
                 chunks.push(trimmed.to_string());

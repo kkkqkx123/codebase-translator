@@ -268,6 +268,7 @@ impl StateMachineMatcher {
 
         let mut current_state_name = self.initial_state.clone();
         let mut current_offset = start_pos;
+        let mut actual_start: Option<usize> = None;
         let mut last_accepting_match: Option<(String, usize, Vec<String>)> = None;
 
         loop {
@@ -284,6 +285,9 @@ impl StateMachineMatcher {
             let remaining = &content[current_offset.min(content.len())..];
 
             if let Some(mat) = state.regex.find(remaining) {
+                if actual_start.is_none() {
+                    actual_start = Some(current_offset + mat.start());
+                }
                 let match_end = current_offset + mat.end();
 
                 trace!(
@@ -376,12 +380,17 @@ impl StateMachineMatcher {
                 content_length = raw_content.len(),
                 "Returning accepting match"
             );
-            let start_pos_obj = self.byte_to_position(content, start_pos);
+            let match_start = actual_start.unwrap_or(start_pos);
+            let start_pos_obj = self.byte_to_position(content, match_start);
             let end_pos_obj = self.byte_to_position(content, end_offset);
             let extracted_text = self.extract_text(&raw_content);
+            let raw_source = content
+                .get(match_start..end_offset)
+                .unwrap_or(raw_content.as_str())
+                .to_string();
 
             Ok(Some(StateMachineMatch {
-                raw_content,
+                raw_content: raw_source,
                 extracted_text,
                 start_pos: start_pos_obj,
                 end_pos: end_pos_obj,

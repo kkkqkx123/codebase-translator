@@ -170,10 +170,17 @@ fn find_backup_files(dir: &Path) -> Result<Vec<PathBuf>> {
             let path = entry.path();
 
             if path.is_file() {
-                if let Some(ext) = path.extension() {
-                    if ext == "bak" {
-                        backup_files.push(path);
-                    }
+                let file_name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default();
+                if file_name.contains(".bak.")
+                    || path
+                        .extension()
+                        .map(|ext| ext.to_string_lossy() == "bak")
+                        .unwrap_or(false)
+                {
+                    backup_files.push(path);
                 }
             } else if path.is_dir() {
                 backup_files.extend(find_backup_files(&path)?);
@@ -193,7 +200,8 @@ fn filter_by_age(
         return Ok(entries.to_vec());
     }
 
-    let threshold = chrono::Utc::now() - chrono::Duration::days(older_than_days.unwrap() as i64);
+    let threshold =
+        chrono::Utc::now() - chrono::Duration::days(i64::from(older_than_days.unwrap_or(0)));
     let mut filtered = Vec::new();
 
     for entry in entries {
@@ -219,7 +227,8 @@ fn filter_backup_files_by_age(
         return Ok(files.to_vec());
     }
 
-    let threshold = chrono::Utc::now() - chrono::Duration::days(older_than_days.unwrap() as i64);
+    let threshold =
+        chrono::Utc::now() - chrono::Duration::days(i64::from(older_than_days.unwrap_or(0)));
     let mut filtered = Vec::new();
 
     for file in files {

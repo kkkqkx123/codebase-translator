@@ -631,6 +631,27 @@ impl BinaryCache {
         Ok(())
     }
 
+    /// Store a cache entry in memory without rewriting the cache file.
+    ///
+    /// Call [`flush`] once at the end of a run. This avoids rewriting the whole
+    /// cache file for every translated file, especially during parallel runs.
+    pub fn set_deferred(&self, entry: &CacheEntry) -> Result<()> {
+        if !self.config.enabled {
+            debug!("Cache disabled, skipping deferred set");
+            return Ok(());
+        }
+
+        self.add_entry(entry)
+    }
+
+    /// Persist all deferred cache entries.
+    pub fn flush(&self) -> Result<()> {
+        if !self.config.enabled {
+            return Ok(());
+        }
+        self.save()
+    }
+
     /// Invalidate cache entry for a file hash
     pub fn invalidate(&self, file_hash: &str) -> Result<()> {
         if !self.config.enabled {

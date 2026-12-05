@@ -19,6 +19,7 @@ fn create_test_config(
         output: output.to_string(),
         format: format.to_string(),
         file,
+        span_events: false,
     }
 }
 

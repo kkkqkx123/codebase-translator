@@ -74,6 +74,7 @@ fn test_logger_validate_config_stdout() {
         output: "stdout".to_string(),
         format: "pretty".to_string(),
         file: None,
+        span_events: false,
     };
 
     let result = validate_config(&config);
@@ -96,6 +97,7 @@ fn test_logger_validate_config_stderr() {
         output: "stderr".to_string(),
         format: "json".to_string(),
         file: None,
+        span_events: false,
     };
 
     let result = validate_config(&config);
@@ -121,6 +123,7 @@ fn test_logger_validate_config_file_with_path() {
         output: "file".to_string(),
         format: "compact".to_string(),
         file: Some(log_file.to_string_lossy().to_string()),
+        span_events: false,
     };
 
     let result = validate_config(&config);
@@ -143,6 +146,7 @@ fn test_logger_validate_config_file_without_path() {
         output: "file".to_string(),
         format: "pretty".to_string(),
         file: None,
+        span_events: false,
     };
 
     let result = validate_config(&config);
@@ -169,6 +173,7 @@ fn test_logger_init_stdout() {
         output: "stdout".to_string(),
         format: "pretty".to_string(),
         file: None,
+        span_events: false,
     };
 
     let result = init(&config, None::<&Path>);
@@ -195,6 +200,7 @@ fn test_logger_init_stderr() {
         output: "stderr".to_string(),
         format: "json".to_string(),
         file: None,
+        span_events: false,
     };
 
     let result = init(&config, None::<&Path>);
@@ -228,6 +234,7 @@ fn test_logger_init_file() {
         output: "file".to_string(),
         format: "pretty".to_string(),
         file: Some(log_file.to_string_lossy().to_string()),
+        span_events: false,
     };
 
     let result = init(&config, None::<&Path>);
@@ -270,6 +277,7 @@ fn test_logger_all_formats() {
             output: "stdout".to_string(),
             format: format.to_string(),
             file: None,
+            span_events: false,
         };
 
         let result = validate_config(&config);
@@ -294,6 +302,7 @@ fn test_logger_all_levels() {
             output: "stdout".to_string(),
             format: "pretty".to_string(),
             file: None,
+            span_events: false,
         };
 
         let result = validate_config(&config);
@@ -318,6 +327,7 @@ fn test_logger_all_outputs() {
             output: output_type.to_string(),
             format: "pretty".to_string(),
             file: None,
+            span_events: false,
         };
 
         let result = validate_config(&config);

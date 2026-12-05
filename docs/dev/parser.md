@@ -152,7 +152,7 @@ pub struct LanguageInfo {
 **检测策略**：
 1. **QuickDetector**：快速检测，基于字符范围
 2. **SampledDetector**：采样检测，基于字符频率
-3. **LanguageDetector**：完整检测，使用 whatlang 库
+3. **LanguageDetector**：完整检测，基于内置字符范围与频率规则
 
 ### 5. TranslationReplacer
 
@@ -223,7 +223,7 @@ format!("Value: {}", value);
   - 不需要重构格式
 
 ### 语言检测
-- **whatlang**：语言检测库
+- **内置字符/脚本检测**：按 Unicode 范围识别 CJK、阿拉伯、西里尔等脚本
   - 支持多种语言
   - 提供置信度评分
   - 轻量级

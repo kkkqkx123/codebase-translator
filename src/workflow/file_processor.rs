@@ -6,7 +6,7 @@
 use crate::{
     cache::{CacheEntry, DirectoryCache},
     config::{calculate_config_hash, project::ProjectConfig},
-    core::error::Result,
+    core::error::{Result, TranslateError},
     core::models::File,
     encoding::{Detector, Encoder},
     parser::coordinator::ParserCoordinator,
@@ -86,6 +86,7 @@ pub struct FileProcessor<'a> {
     encoder: &'a Encoder,
     project_config: &'a ProjectConfig,
     reporter: Option<Arc<dyn Reporter>>,
+    defer_cache: bool,
 }
 
 impl<'a> FileProcessor<'a> {
@@ -109,7 +110,17 @@ impl<'a> FileProcessor<'a> {
             encoder,
             project_config,
             reporter,
+            defer_cache: false,
         }
+    }
+
+    /// Defer cache file writes until the workflow flushes them.
+    ///
+    /// This is used by the parallel workflow so each translated file does not
+    /// rewrite the whole cache file.
+    pub fn with_deferred_cache(mut self) -> Self {
+        self.defer_cache = true;
+        self
     }
 
     /// Process a single file
@@ -159,6 +170,18 @@ impl<'a> FileProcessor<'a> {
             }
         }
 
+        let path_str = file_path.to_string_lossy();
+        if !self.parser.can_parse(path_str.as_ref()) {
+            debug!(
+                file = %file_path.display(),
+                "Skipping file with unsupported extension"
+            );
+            if let Some(ref reporter) = self.reporter {
+                reporter.report_skipped(file_path);
+            }
+            return Ok(result);
+        }
+
         let encoding_result = self.detector.detect_bytes(&content)?;
         let encoding = encoding_result.encoding;
 
@@ -173,7 +196,16 @@ impl<'a> FileProcessor<'a> {
             content.clone()
         };
 
-        let file = File::new(file_path.to_path_buf(), utf8_content.clone(), "UTF-8");
+        let output_encoding = if self.project_config.encoding.convert_to_utf8 {
+            "UTF-8".to_string()
+        } else {
+            encoding.clone()
+        };
+        let file = File::new(
+            file_path.to_path_buf(),
+            utf8_content.clone(),
+            output_encoding,
+        );
         let mut units = self.parser.parse_file(&file)?;
         result.total_units = units.len();
 
@@ -188,20 +220,43 @@ impl<'a> FileProcessor<'a> {
             "File parsed"
         );
 
-        // Always save cache entry for files that have been processed
-        // This allows the file to be skipped on subsequent runs even if it has no translatable content
-        let save_cache = || -> Result<()> {
+        // Save a cache entry keyed by the file content that is now on disk.
+        let save_cache = |hash: &str, mtime: i64| -> Result<()> {
             info!(file = %file_path.display(), "Saving cache entry");
             let mut cache_entry = CacheEntry::new(
-                &file_hash,
+                hash,
                 file_path.to_string_lossy(),
-                modified_time,
+                mtime,
                 self.project_config.cache.mode.to_string(),
                 self.cache.project_fingerprint(),
                 &config_hash,
             );
             cache_entry.mark_as_translated();
-            self.cache.set(&cache_entry)?;
+            if self.defer_cache {
+                self.cache.set_deferred(&cache_entry)?;
+            } else {
+                self.cache.set(&cache_entry)?;
+            }
+
+            // Keep a non-translated alias for the pre-translation content hash.
+            // It preserves observability of the original file without causing a
+            // stale hit if the file is ever reverted to its old content.
+            if hash != file_hash.as_str() {
+                let alias = CacheEntry::new(
+                    file_hash.as_str(),
+                    file_path.to_string_lossy(),
+                    mtime,
+                    self.project_config.cache.mode.to_string(),
+                    self.cache.project_fingerprint(),
+                    &config_hash,
+                );
+                if self.defer_cache {
+                    self.cache.set_deferred(&alias)?;
+                } else {
+                    self.cache.set(&alias)?;
+                }
+            }
+
             info!(file = %file_path.display(), "Cache entry saved successfully");
             Ok(())
         };
@@ -212,7 +267,7 @@ impl<'a> FileProcessor<'a> {
                 reporter.report_skipped(file_path);
             }
             // Save cache even for files with no translatable content
-            if let Err(e) = save_cache() {
+            if let Err(e) = save_cache(&file_hash, modified_time) {
                 warn!(error = %e, "Failed to save cache entry");
             }
             return Ok(result);
@@ -228,7 +283,7 @@ impl<'a> FileProcessor<'a> {
                 reporter.report_skipped(file_path);
             }
             // Save cache even for files with no units to translate
-            if let Err(e) = save_cache() {
+            if let Err(e) = save_cache(&file_hash, modified_time) {
                 warn!(error = %e, "Failed to save cache entry");
             }
             return Ok(result);
@@ -265,7 +320,7 @@ impl<'a> FileProcessor<'a> {
                 reporter.report_skipped(file_path);
             }
             // Save cache even for files with empty content
-            if let Err(e) = save_cache() {
+            if let Err(e) = save_cache(&file_hash, modified_time) {
                 warn!(error = %e, "Failed to save cache entry");
             }
             return Ok(result);
@@ -295,9 +350,8 @@ impl<'a> FileProcessor<'a> {
             &self.project_config.translate.target_lang,
         )?;
 
-        // API calls for cost calculation: use actual translated units count
-        // This reflects the true cost as LLM APIs charge per unit/token processed
-        result.api_calls = batch_result.total_batches; // Now contains actual unit count, not batch count
+        // API calls count actual upstream requests (batches), not translation units
+        result.api_calls = batch_result.total_batches;
         if let Some(ref reporter) = self.reporter {
             reporter.report_api_call(batch_result.total_batches);
         }
@@ -308,6 +362,23 @@ impl<'a> FileProcessor<'a> {
             api_calls = batch_result.total_batches,
             "Translation completed"
         );
+
+        if batch_result.failed_count > 0 {
+            let details = batch_result
+                .errors
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(TranslateError::Translation(format!(
+                "{} of {} translation units failed for {}: {}",
+                batch_result.failed_count,
+                batch_result.total_count,
+                file_path.display(),
+                details
+            )));
+        }
 
         // Match translation results to units, skipping empty content
         let mut translate_idx = 0;
@@ -324,8 +395,17 @@ impl<'a> FileProcessor<'a> {
             }
         }
 
+        if translate_idx != num_non_empty {
+            return Err(TranslateError::Translation(format!(
+                "translation result count mismatch for {}: expected {}, got {}",
+                file_path.display(),
+                num_non_empty,
+                translate_idx
+            )));
+        }
+
         // Update translated count to reflect actual non-empty translations
-        result.translated_units = num_non_empty;
+        result.translated_units = batch_result.success_count;
 
         // Check if any units were actually translated (content changed)
         let has_translations = units.iter().any(|u| {
@@ -335,48 +415,66 @@ impl<'a> FileProcessor<'a> {
                 .unwrap_or(false)
         });
 
-        // Save cache entry even if no actual translations were produced
-        // This allows the file to be skipped on subsequent runs
-        let mut cache_entry = CacheEntry::new(
-            &file_hash,
-            file_path.to_string_lossy(),
-            modified_time,
-            self.project_config.cache.mode.to_string(),
-            self.cache.project_fingerprint(),
-            &config_hash,
-        );
-        cache_entry.mark_as_translated();
-
-        debug!(
-            file = %file_path.display(),
-            "Updating cache"
-        );
-        self.cache.set(&cache_entry)?;
-
         if !has_translations {
             debug!("No actual translations produced, skipping file write");
+            if let Err(e) = save_cache(&file_hash, modified_time) {
+                warn!(error = %e, "Failed to save cache entry");
+            }
             return Ok(result);
         }
 
-        if !self.project_config.writer.preview_only {
-            info!(
-                file = %file_path.display(),
-                "Writing file"
-            );
-            let rt = tokio::runtime::Runtime::new()?;
-            rt.block_on(async { self.writer.write(&file, &units).await })?;
-            info!(
-                file = %file_path.display(),
-                "File written successfully"
-            );
-            result.was_written = true;
-        } else {
+        if self.project_config.writer.preview_only {
             info!(
                 file = %file_path.display(),
                 "Dry run mode - showing preview"
             );
-            let rt = tokio::runtime::Runtime::new()?;
-            rt.block_on(async { self.writer.write(&file, &units).await })?;
+            self.translator
+                .runtime()
+                .block_on(async { self.writer.write(&file, &units).await })?;
+            return Ok(result);
+        }
+
+        info!(
+            file = %file_path.display(),
+            "Writing file"
+        );
+        self.translator
+            .runtime()
+            .block_on(async { self.writer.write(&file, &units).await })?;
+        result.was_written = true;
+        info!(
+            file = %file_path.display(),
+            "File written successfully"
+        );
+
+        // Cache must only be committed after the translated content reached disk.
+        // The cache key is the hash of the file as it now exists, not the
+        // pre-translation content, otherwise the next run would never hit.
+        let (cache_hash, cache_mtime) = match std::fs::read(file_path) {
+            Ok(bytes) => {
+                let hash = calculate_hash(&bytes);
+                let mtime = std::fs::metadata(file_path)
+                    .and_then(|metadata| metadata.modified())
+                    .map(|time| {
+                        time.duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs() as i64
+                    })
+                    .unwrap_or(modified_time);
+                (hash, mtime)
+            }
+            Err(e) => {
+                warn!(
+                    file = %file_path.display(),
+                    error = %e,
+                    "Failed to read translated file for cache key, cache entry skipped"
+                );
+                (file_hash.clone(), modified_time)
+            }
+        };
+
+        if let Err(e) = save_cache(&cache_hash, cache_mtime) {
+            warn!(error = %e, "Failed to save cache entry after writing file");
         }
 
         info!(

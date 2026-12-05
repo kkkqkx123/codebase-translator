@@ -53,6 +53,7 @@ impl ProjectConfig {
         if !other.exclude.patterns.is_empty() {
             self.exclude.patterns = other.exclude.patterns;
         }
+        self.exclude.follow_symlinks = other.exclude.follow_symlinks;
         if !other.filter.exclude_keywords.is_empty() {
             self.filter.exclude_keywords = other.filter.exclude_keywords;
         }
@@ -311,6 +312,9 @@ pub struct ExcludeConfig {
     /// Additional .gitignore-style patterns (gitignore syntax)
     #[serde(default)]
     pub gitignore_patterns: Vec<String>,
+    /// Whether to follow symbolic links while scanning
+    #[serde(default)]
+    pub follow_symlinks: bool,
 }
 
 impl Default for ExcludeConfig {
@@ -319,6 +323,7 @@ impl Default for ExcludeConfig {
             patterns: default_exclude_patterns(),
             respect_gitignore: true,
             gitignore_patterns: Vec::new(),
+            follow_symlinks: false,
         }
     }
 }
@@ -402,8 +407,8 @@ pub struct EncodingConfig {
     /// Minimum confidence threshold (0-1)
     #[serde(default = "default_min_confidence")]
     pub min_confidence: f64,
-    /// Automatically convert to UTF-8
-    #[serde(default = "default_true")]
+    /// Automatically convert to UTF-8 on write
+    #[serde(default)]
     pub convert_to_utf8: bool,
 }
 
@@ -412,7 +417,7 @@ impl Default for EncodingConfig {
         Self {
             detect_encodings: default_detect_encodings(),
             min_confidence: default_min_confidence(),
-            convert_to_utf8: true,
+            convert_to_utf8: false,
         }
     }
 }
@@ -758,6 +763,7 @@ mod tests {
                 patterns: vec!["vendor/**".to_string()],
                 respect_gitignore: true,
                 gitignore_patterns: Vec::new(),
+                follow_symlinks: false,
             },
             filter: FilterConfig::default(),
             cache: CacheConfig::default(),

@@ -12,6 +12,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::core::error::{Result, TranslateError};
 use crate::core::models::{File, TranslationUnit};
+use crate::encoding::Encoder;
 
 use super::core::TranslationApplier;
 
@@ -116,11 +117,21 @@ impl FileWriter {
             ))
         })??;
 
+        // Encode the translated UTF-8 text back to the file's original encoding
+        let output_bytes =
+            if file.encoding.is_empty() || file.encoding.eq_ignore_ascii_case("UTF-8") {
+                modified_content.as_bytes().to_vec()
+            } else {
+                Encoder::default()
+                    .from_utf8(&modified_content, &file.encoding)
+                    .map_err(TranslateError::from)?
+            };
+
         // Perform async file I/O with timeout
         const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
         match tokio::time::timeout(
             WRITE_TIMEOUT,
-            self.write_file_atomically(file, &original_content, &modified_content),
+            self.write_file_atomically(file, &original_content, &modified_content, &output_bytes),
         )
         .await
         {
@@ -212,8 +223,13 @@ impl FileWriter {
         file: &File,
         original_content: &str,
         modified_content: &str,
+        output_bytes: &[u8],
     ) -> Result<()> {
-        let file_path = &file.path;
+        let file_path = file
+            .path
+            .canonicalize()
+            .unwrap_or_else(|_| file.path.clone());
+        let file_path = file_path.as_path();
         debug!(file = %file_path.display(), "Starting async atomic file write");
 
         if original_content == modified_content {
@@ -229,7 +245,7 @@ impl FileWriter {
 
         // Create backup if enabled
         if backup_enabled {
-            if let Err(e) = self.create_backup(file_path, original_content).await {
+            if let Err(e) = self.create_backup(file_path).await {
                 warn!(
                     file = %file_path.display(),
                     error = %e,
@@ -238,8 +254,8 @@ impl FileWriter {
             }
         }
 
-        // Create temporary file
-        let temp_path = file_path.with_extension("tmp");
+        // Create a unique temporary file next to the target file
+        let temp_path = file_path.with_extension(format!("tmp.{}", rand::random::<u64>()));
 
         debug!(
             file = %file_path.display(),
@@ -248,7 +264,7 @@ impl FileWriter {
         );
 
         // Write to temporary file
-        if let Err(e) = tokio::fs::write(&temp_path, modified_content).await {
+        if let Err(e) = tokio::fs::write(&temp_path, output_bytes).await {
             error!(
                 file = %file_path.display(),
                 error = %e,
@@ -313,7 +329,7 @@ impl FileWriter {
     }
 
     /// Create backup of original file
-    async fn create_backup(&self, file_path: &Path, original_content: &str) -> Result<PathBuf> {
+    async fn create_backup(&self, file_path: &Path) -> Result<PathBuf> {
         let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S");
 
         let ext = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -377,6 +393,9 @@ impl FileWriter {
 
         // Get original file info for metadata
         let src_info = tokio::fs::metadata(file_path).await.ok();
+        let original_bytes = tokio::fs::read(file_path)
+            .await
+            .map_err(|e| TranslateError::Io(format!("Failed to read original file: {e}")))?;
 
         info!(
             file = %file_path.display(),
@@ -384,9 +403,9 @@ impl FileWriter {
             "Creating backup"
         );
 
-        // Write backup content with original permissions
+        // Write backup bytes with original permissions
         let perm = src_info.as_ref().map(|m| m.permissions());
-        tokio::fs::write(&backup_path, original_content)
+        tokio::fs::write(&backup_path, original_bytes)
             .await
             .map_err(|e| TranslateError::Io(format!("Failed to write backup file: {e}")))?;
 

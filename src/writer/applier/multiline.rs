@@ -75,7 +75,7 @@ impl MultilineApplier {
         }
 
         // Sort by start_offset in descending order (process from end to start)
-        replacements.sort_by(|a, b| b.start_offset.cmp(&a.start_offset));
+        replacements.sort_by_key(|a| std::cmp::Reverse(a.start_offset));
 
         replacements
     }
@@ -87,6 +87,10 @@ impl MultilineApplier {
         raw_match: &str,
         formatted: &str,
     ) -> Option<Replacement> {
+        if raw_match.is_empty() {
+            return None;
+        }
+
         let start_offset = unit.start_pos.offset;
         let end_offset = unit.end_pos.offset;
 
@@ -102,11 +106,24 @@ impl MultilineApplier {
             }
         }
 
-        // Strategy 2: Try to find raw_match anywhere in content
-        if let Some(pos) = content.find(raw_match) {
+        // Strategy 2: Try to find raw_match anywhere in content, preferring the
+        // occurrence closest to the parser-reported offset.
+        if let Some(first) = content.find(raw_match) {
+            let mut chosen = first;
+            let mut search_from = first;
+            while let Some(found) = content[search_from..].find(raw_match) {
+                let candidate = search_from + found;
+                if candidate.abs_diff(unit.start_pos.offset)
+                    < chosen.abs_diff(unit.start_pos.offset)
+                {
+                    chosen = candidate;
+                }
+                search_from = candidate + raw_match.len();
+            }
+
             return Some(Replacement {
-                start_offset: pos,
-                end_offset: pos + raw_match.len(),
+                start_offset: chosen,
+                end_offset: chosen + raw_match.len(),
                 replacement: formatted.to_string(),
                 raw_match: raw_match.to_string(),
             });

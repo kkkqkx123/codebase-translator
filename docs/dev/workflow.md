@@ -1,5 +1,7 @@
 # Workflow Module Design
 
+> 说明：本文档包含早期设计草案，部分接口（如 `WorkflowBuilder` 注入 `Arc<dyn Scanner>`）与当前实现不同。当前实现以 `src/workflow/` 为准。
+
 ## 概述
 
 Workflow 模块提供翻译工作流的编排和执行，协调扫描、解析、翻译、写入等各个模块，实现端到端的翻译流程。
@@ -352,7 +354,6 @@ pub enum FileProcessResult {
 
 ### 错误处理
 - **thiserror**：错误派生宏
-- **anyhow**：错误上下文
 - **Result<T, E>**：显式错误处理
 
 ## 关键设计要点

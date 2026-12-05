@@ -73,6 +73,8 @@ patterns = [
 ]
 # 是否遵循 .gitignore 文件（默认为 true）
 respect_gitignore = true
+# 是否跟随符号链接（默认为 false）
+follow_symlinks = false
 # 额外的 gitignore 风格模式（gitignore 语法）
 gitignore_patterns = [
     "*.log",
@@ -291,9 +293,9 @@ group = 1
 
 # 编码检测配置
 [encoding]
-detect_encodings = ["UTF-8"]  # 要检测的编码列表
+detect_encodings = ["UTF-8", "GBK", "Big5", "Shift_JIS"]
 min_confidence = 0.7          # 最小置信度阈值 (0-1)
-convert_to_utf8 = true        # 是否自动转换为 UTF-8 (翻译后不保留旧编码)
+convert_to_utf8 = false       # true 时写回 UTF-8；false 时保留原编码
 
 # 日志配置（可选，覆盖全局配置）
 # [logging]

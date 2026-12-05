@@ -76,6 +76,14 @@ impl TranslationService {
         })
     }
 
+    /// Get the runtime used by this service
+    ///
+    /// Callers that need to run other async work (for example the file writer)
+    /// should reuse this runtime instead of creating a new one per file.
+    pub fn runtime(&self) -> &tokio::runtime::Runtime {
+        &self.runtime
+    }
+
     /// Translate a batch of texts
     ///
     /// # Arguments
@@ -112,8 +120,15 @@ impl TranslationService {
 
             debug!(
                 translated_count = result.results.len(),
+                failed_count = result.failed_count,
                 "Batch translation completed with rate limiting"
             );
+            if result.failed_count > 0 {
+                return Err(TranslateError::Translation(format!(
+                    "{} translation units failed",
+                    result.failed_count
+                )));
+            }
             Ok(result
                 .results
                 .into_iter()
@@ -273,6 +288,12 @@ impl TranslationService {
                 let result = batch_translator
                     .translate_batch(std::slice::from_ref(&text), &source_lang, &target_lang)
                     .await?;
+                if result.failed_count > 0 {
+                    return Err(TranslateError::Translation(format!(
+                        "{} translation units failed",
+                        result.failed_count
+                    )));
+                }
                 if let Some(first) = result.results.first() {
                     Ok(first.translated_text.clone())
                 } else {

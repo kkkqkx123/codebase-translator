@@ -115,6 +115,7 @@ mod tests {
             output: "stdout".to_string(),
             format: "pretty".to_string(),
             file: None,
+            span_events: false,
         };
 
         assert!(validate_config(&config).is_ok());
@@ -127,6 +128,7 @@ mod tests {
             output: "file".to_string(),
             format: "pretty".to_string(),
             file: None,
+            span_events: false,
         };
 
         // File output without explicit path should use default path
@@ -142,6 +144,7 @@ mod tests {
             output: "file".to_string(),
             format: "pretty".to_string(),
             file: None,
+            span_events: false,
         };
 
         assert_eq!(get_log_file_path(&config, None), DEFAULT_LOG_FILE);
@@ -154,6 +157,7 @@ mod tests {
             output: "file".to_string(),
             format: "pretty".to_string(),
             file: None,
+            span_events: false,
         };
 
         let project_dir = Path::new("/home/user/project");
@@ -171,6 +175,7 @@ mod tests {
             output: "file".to_string(),
             format: "pretty".to_string(),
             file: Some("custom.log".to_string()),
+            span_events: false,
         };
 
         assert_eq!(get_log_file_path(&config, None), "custom.log");
@@ -183,6 +188,7 @@ mod tests {
             output: "file".to_string(),
             format: "pretty".to_string(),
             file: Some("custom.log".to_string()),
+            span_events: false,
         };
 
         let project_dir = Path::new("/home/user/project");
@@ -197,6 +203,7 @@ mod tests {
             output: "file".to_string(),
             format: "pretty".to_string(),
             file: Some("/var/log/translator.log".to_string()),
+            span_events: false,
         };
 
         let project_dir = Path::new("/home/user/project");
@@ -214,6 +221,7 @@ mod tests {
             output: "file".to_string(),
             format: "pretty".to_string(),
             file: Some("test.log".to_string()),
+            span_events: false,
         };
 
         assert!(validate_config(&config).is_ok());
@@ -226,6 +234,7 @@ mod tests {
             output: "stdout".to_string(),
             format: "json".to_string(),
             file: None,
+            span_events: false,
         };
 
         assert_eq!(get_format_string(&config), "json");
@@ -238,6 +247,7 @@ mod tests {
             output: "stderr".to_string(),
             format: "pretty".to_string(),
             file: None,
+            span_events: false,
         };
 
         assert_eq!(get_output_string(&config), "stderr");

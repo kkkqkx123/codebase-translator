@@ -4,7 +4,7 @@
 
 use crate::{
     config::{global::GlobalConfig, project::ProjectConfig},
-    core::error::Result,
+    core::error::{Result, TranslateError},
     core::models::FileEntry,
     reporter::{Reporter, TranslationStats},
     scanner::r#trait::{ScanOptions, Scanner},
@@ -12,6 +12,7 @@ use crate::{
     workflow::file_processor::FileProcessor,
     workflow::WorkflowBuilder,
 };
+use rayon::prelude::*;
 use std::sync::Arc;
 use tracing::{debug, info, warn};
 
@@ -30,6 +31,8 @@ pub struct WorkflowConfig {
     pub respect_gitignore: bool,
     /// Gitignore patterns
     pub gitignore_patterns: Vec<String>,
+    /// Number of files processed in parallel
+    pub concurrency: usize,
 }
 
 impl Default for WorkflowConfig {
@@ -41,6 +44,7 @@ impl Default for WorkflowConfig {
             follow_symlinks: false,
             respect_gitignore: true,
             gitignore_patterns: vec![],
+            concurrency: 1,
         }
     }
 }
@@ -51,9 +55,10 @@ impl From<&ProjectConfig> for WorkflowConfig {
             root_path: ".".to_string(),
             include_patterns: config.include.patterns.clone(),
             exclude_patterns: config.exclude.patterns.clone(),
-            follow_symlinks: false,
+            follow_symlinks: config.exclude.follow_symlinks,
             respect_gitignore: config.exclude.respect_gitignore,
             gitignore_patterns: config.exclude.gitignore_patterns.clone(),
+            concurrency: config.translate.concurrency.max(1),
         }
     }
 }
@@ -61,10 +66,14 @@ impl From<&ProjectConfig> for WorkflowConfig {
 /// Result of a workflow execution
 #[derive(Debug, Default)]
 pub struct WorkflowResult {
+    /// Whether every discovered file was processed successfully
+    pub success: bool,
     /// Total statistics
     pub stats: TranslationStats,
     /// Number of files processed
     pub files_processed: usize,
+    /// Number of files that failed
+    pub failed_files: usize,
     /// Duration of execution
     pub duration_secs: f64,
 }
@@ -118,7 +127,10 @@ impl TranslationWorkflow {
     /// Execute the complete translation workflow
     pub fn execute(&self) -> Result<WorkflowResult> {
         let start_time = std::time::Instant::now();
-        let mut result = WorkflowResult::default();
+        let mut result = WorkflowResult {
+            success: true,
+            ..Default::default()
+        };
 
         info!(
             root_path = %self.workflow_config.root_path,
@@ -167,27 +179,49 @@ impl TranslationWorkflow {
             &components.encoder,
             &self.project_config,
             self.reporter.clone().or(Some(workflow_reporter)),
-        );
+        )
+        .with_deferred_cache();
 
-        for (idx, file_entry) in files.iter().enumerate() {
-            debug!(
-                index = idx + 1,
-                total = files.len(),
-                file = %file_entry.path.display(),
-                "Processing file"
-            );
-
-            if let Some(ref reporter) = self.reporter {
-                reporter.report_progress(idx + 1, files.len());
-            }
-
+        let process_entry = |file_entry: &FileEntry| {
             let modified_time = file_entry
                 .modified
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs() as i64;
 
-            match processor.process(&file_entry.path, modified_time) {
+            (
+                file_entry.clone(),
+                processor.process(&file_entry.path, modified_time),
+            )
+        };
+
+        let concurrency = self.workflow_config.concurrency.max(1);
+        let file_results: Vec<(FileEntry, Result<crate::workflow::FileProcessResult>)> =
+            if concurrency > 1 && files.len() > 1 {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(concurrency)
+                    .build()
+                    .map_err(|e| {
+                        TranslateError::Config(format!("Failed to create thread pool: {}", e))
+                    })?;
+                pool.install(|| files.par_iter().map(&process_entry).collect::<Vec<_>>())
+            } else {
+                files.iter().map(process_entry).collect::<Vec<_>>()
+            };
+
+        for (idx, (file_entry, outcome)) in file_results.into_iter().enumerate() {
+            debug!(
+                index = idx + 1,
+                total = files.len(),
+                file = %file_entry.path.display(),
+                "Processed file"
+            );
+
+            if let Some(ref reporter) = self.reporter {
+                reporter.report_progress(idx + 1, files.len());
+            }
+
+            match outcome {
                 Ok(file_result) => {
                     result.stats.merge(&file_result.into());
                     result.files_processed += 1;
@@ -200,11 +234,17 @@ impl TranslationWorkflow {
                     );
                     result.stats.error_count += 1;
                     result.stats.failed_files += 1;
+                    result.failed_files += 1;
+                    result.success = false;
                     if let Some(ref reporter) = self.reporter {
                         reporter.report_error(&file_entry.path, &e);
                     }
                 }
             }
+        }
+
+        if let Err(e) = components.cache.flush() {
+            warn!(error = %e, "Failed to flush translation cache");
         }
 
         let elapsed = start_time.elapsed();
@@ -260,6 +300,8 @@ impl TranslationWorkflow {
         );
         info!(error_count = result.stats.error_count, "Errors");
         info!("========================================");
+
+        result.success = result.failed_files == 0 && result.stats.failed_files == 0;
 
         Ok(result)
     }

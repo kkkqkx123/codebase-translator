@@ -221,6 +221,7 @@ mod tests {
             output: output.to_string(),
             format: format.to_string(),
             file,
+            span_events: false,
         }
     }
 

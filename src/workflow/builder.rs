@@ -7,7 +7,7 @@ use crate::{
     cache::{CacheFactory, DirectoryCache},
     config::{global::GlobalConfig, project::ProjectConfig},
     core::error::Result,
-    encoding::{Detector, Encoder},
+    encoding::{Detector, DetectorConfig, Encoder},
     parser::ParserFactory,
     reporter::stats::SharedStats,
     reporter::{create_reporter_with_stats, Reporter},
@@ -65,8 +65,7 @@ impl WorkflowBuilder {
         let parser = ParserFactory::create(&self.project_config)?;
         let writer =
             WriterFactory::from_project_config(&self.project_config, Some(&self.root_path))?;
-        let detector = Detector::default();
-        let encoder = Encoder::default();
+        let (detector, encoder) = build_encoding_components(&self.project_config);
         let shared_stats = Arc::new(SharedStats::new());
 
         Ok(WorkflowComponents {
@@ -93,8 +92,7 @@ impl WorkflowBuilder {
         let parser = ParserFactory::create(&self.project_config)?;
         let writer =
             WriterFactory::from_project_config(&self.project_config, Some(&self.root_path))?;
-        let detector = Detector::default();
-        let encoder = Encoder::default();
+        let (detector, encoder) = build_encoding_components(&self.project_config);
         let reporter = create_reporter_with_stats(shared_stats.clone());
 
         let components = WorkflowComponents {
@@ -129,6 +127,15 @@ impl WorkflowBuilder {
     pub fn reporter(&self) -> Option<&Arc<dyn Reporter>> {
         self.reporter.as_ref()
     }
+}
+
+fn build_encoding_components(project_config: &ProjectConfig) -> (Detector, Encoder) {
+    let detector = Detector::new(DetectorConfig {
+        detect_encodings: project_config.encoding.detect_encodings.clone(),
+        min_confidence: project_config.encoding.min_confidence,
+    });
+    let encoder = Encoder::default();
+    (detector, encoder)
 }
 
 #[cfg(test)]

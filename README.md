@@ -7,7 +7,7 @@
 - **CI/CD 友好**: 配置驱动的设计，无缝集成到自动化工作流
 - **智能增量处理**: 基于文件哈希的缓存机制，只处理修改过的文件
 - **精确提取**: 根据配置的语言设置，提取包含目标语言字符的文本
-- **统一编码**: 完全基于 UTF-8 操作，自动转换非标准编码
+- **统一编码**: 内部以 UTF-8 解析，默认按原编码写回；可通过 `convert_to_utf8 = true` 统一输出为 UTF-8
 - **类型安全**: 利用 Rust 类型系统提供编译时正确性保证
 
 ## 快速开始
@@ -73,6 +73,9 @@ translator translate [PATH] [OPTIONS]
 - `--provider <PROVIDER>`: 翻译提供商（`deeplx`, `llm`, `tencent`）
 - `--include <PATTERNS>`: 包含模式（逗号分隔的 glob）
 - `--exclude <PATTERNS>`: 排除模式（逗号分隔的 glob）
+- `--concurrency <N>`: 并行处理的文件数
+- `--batch-size <N>`: 每次翻译请求包含的文本条数
+- `--dry-run`: 仅预览，不修改文件
 
 **示例**:
 ```bash
@@ -84,6 +87,9 @@ translator translate . --provider llm
 
 # 只翻译特定文件类型
 translator translate . --include "*.rs,*.py"
+
+# 预览修改并限制并发
+translator translate . --dry-run --concurrency 2
 ```
 
 ### init
@@ -477,7 +483,6 @@ MIT License - 详见 [LICENSE](LICENSE) 文件
 - [DeepL](https://www.deepl.com/) - 翻译服务
 - [OpenAI](https://openai.com/) - LLM API
 - [腾讯云](https://cloud.tencent.com/) - 机器翻译服务
-- [tree-sitter](https://tree-sitter.github.io/) - 代码解析
 
 ## 联系方式
 

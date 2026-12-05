@@ -29,13 +29,12 @@ Codebase Translate is a command-line tool developed in **Rust** that automatical
 | Concurrency Model | Tokio Async Runtime |
 | Rate Limiting | governor |
 | HTTP Client | reqwest |
-| Language Detection | whatlang |
-| Compression Support | brotli, flate2 |
+| Language Detection | built-in script checks |
+| Compression Support | none |
 | Serialization | serde (JSON, TOML, MessagePack) |
 | Environment Variables | dotenvy |
-| Tree-sitter | tree-sitter (Native Rust bindings) |
 | Logging | tracing |
-| Error Handling | thiserror, anyhow |
+| Error Handling | thiserror |
 
 ## Command Execution
 

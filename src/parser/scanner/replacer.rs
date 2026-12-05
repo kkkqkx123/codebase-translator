@@ -19,7 +19,7 @@ impl TranslationReplacer {
         }
 
         let mut sorted: Vec<_> = regions.iter().collect();
-        sorted.sort_by(|a, b| b.content_start.cmp(&a.content_start));
+        sorted.sort_by_key(|a| std::cmp::Reverse(a.content_start));
 
         let mut result = content.to_string();
 
@@ -52,7 +52,7 @@ impl TranslationReplacer {
     /// Validate that replacements don't overlap
     pub fn validate_regions(regions: &[TranslatedRegion]) -> Result<(), String> {
         let mut sorted: Vec<_> = regions.iter().collect();
-        sorted.sort_by(|a, b| a.content_start.cmp(&b.content_start));
+        sorted.sort_by_key(|a| a.content_start);
 
         for window in sorted.windows(2) {
             let prev = &window[0];
@@ -76,7 +76,7 @@ impl TranslationReplacer {
         }
 
         let mut sorted = regions;
-        sorted.sort_by(|a, b| a.content_start.cmp(&b.content_start));
+        sorted.sort_by_key(|a| a.content_start);
 
         let mut merged = Vec::new();
         let mut current = sorted[0].clone();

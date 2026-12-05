@@ -31,6 +31,16 @@ impl DirectoryCache {
         self.cache.set(entry)
     }
 
+    /// Set cache entry without immediately rewriting the cache file
+    pub fn set_deferred(&self, entry: &CacheEntry) -> Result<()> {
+        self.cache.set_deferred(entry)
+    }
+
+    /// Persist deferred cache entries
+    pub fn flush(&self) -> Result<()> {
+        self.cache.flush()
+    }
+
     /// Get the project fingerprint from cache
     pub fn project_fingerprint(&self) -> &str {
         self.cache.project_fingerprint()

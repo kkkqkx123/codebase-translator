@@ -5,7 +5,7 @@ use tracing::info;
 use codebase_translate::{
     commands::{cache, clean, detect, init, status, translate, validate, verify, Command},
     config::loader::ConfigLoader,
-    core::error::Result,
+    core::error::{Result, TranslateError},
     logger, set_quiet_mode,
     workflow::TranslationWorkflow,
 };
@@ -17,20 +17,16 @@ use codebase_translate::{
 #[command(version)]
 struct Cli {
     /// Config file path
-    #[arg(short, long)]
+    #[arg(short, long, global = true)]
     config: Option<String>,
 
     /// Global config file path
-    #[arg(long)]
+    #[arg(long, global = true)]
     global_config: Option<String>,
 
     /// Log level
-    #[arg(short, long)]
+    #[arg(long, global = true)]
     log_level: Option<String>,
-
-    /// Dry run mode
-    #[arg(long)]
-    dry_run: bool,
 
     /// Suppress all non-error output to terminal
     #[arg(short, long, global = true)]
@@ -146,7 +142,13 @@ fn run() -> Result<()> {
             );
             let workflow =
                 TranslationWorkflow::from_configs_with_path(global_config, project_config, ".");
-            workflow.execute()?;
+            let result = workflow.execute()?;
+            if !result.success {
+                return Err(TranslateError::Translation(format!(
+                    "{} file(s) failed during translation",
+                    result.stats.failed_files
+                )));
+            }
         }
     }
 

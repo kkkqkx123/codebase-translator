@@ -32,6 +32,15 @@ pub struct TranslateArgs {
 
     #[arg(long, value_name = "PATTERNS")]
     pub exclude: Option<String>,
+
+    #[arg(long, value_name = "N")]
+    pub concurrency: Option<usize>,
+
+    #[arg(long, value_name = "N")]
+    pub batch_size: Option<usize>,
+
+    #[arg(long, help = "Show what would be changed without writing files")]
+    pub dry_run: bool,
 }
 
 impl Command for TranslateArgs {
@@ -39,6 +48,7 @@ impl Command for TranslateArgs {
         info!(name = NAME, version = VERSION, "Starting application");
 
         let mut project_config = project_config.clone();
+        let mut global_config = global_config.clone();
 
         if let Some(lang) = &self.target_lang {
             project_config.translate.target_lang = lang.clone();
@@ -48,8 +58,9 @@ impl Command for TranslateArgs {
                 langs.split(',').map(|s| s.trim().to_string()).collect();
         }
         if let Some(prov) = &self.provider {
-            project_config.translate.provider =
-                prov.parse().map_err(TranslateError::InvalidArgument)?;
+            let provider = prov.parse().map_err(TranslateError::InvalidArgument)?;
+            project_config.translate.provider = provider;
+            global_config.enabled_providers = vec![provider.to_string()];
         }
         if let Some(inc) = &self.include {
             project_config.include.patterns =
@@ -58,6 +69,15 @@ impl Command for TranslateArgs {
         if let Some(exc) = &self.exclude {
             project_config.exclude.patterns =
                 exc.split(',').map(|s| s.trim().to_string()).collect();
+        }
+        if let Some(concurrency) = self.concurrency {
+            project_config.translate.concurrency = concurrency.max(1);
+        }
+        if let Some(batch_size) = self.batch_size {
+            project_config.translate.batch_size = batch_size.max(1);
+        }
+        if self.dry_run {
+            project_config.writer.preview_only = true;
         }
 
         info!(
@@ -72,12 +92,9 @@ impl Command for TranslateArgs {
 
         let reporter = create_reporter();
 
-        let workflow = TranslationWorkflow::from_configs_with_path(
-            global_config.clone(),
-            project_config,
-            &self.path,
-        )
-        .with_reporter(reporter.clone());
+        let workflow =
+            TranslationWorkflow::from_configs_with_path(global_config, project_config, &self.path)
+                .with_reporter(reporter.clone());
         let result = workflow.execute()?;
 
         // Save translation report to target project's .translator directory
@@ -94,6 +111,14 @@ impl Command for TranslateArgs {
             Err(e) => {
                 info!(error = %e, "Failed to save translation report");
             }
+        }
+
+        if !result.success {
+            return Err(TranslateError::Translation(format!(
+                "{} file(s) failed during translation; see {}",
+                result.stats.failed_files,
+                report_dir.display()
+            )));
         }
 
         Ok(())

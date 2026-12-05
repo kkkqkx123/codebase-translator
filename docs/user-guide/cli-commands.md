@@ -10,8 +10,7 @@ These options can be used with any command:
 |--------|-------|-------------|---------|
 | `--config` | `-c` | Path to project configuration file | `.translator.toml` |
 | `--global-config` | - | Path to global configuration file | `~/.config/codebase-translate/config.toml` |
-| `--log-level` | `-l` | Logging level (trace, debug, info, warn, error) | `info` |
-| `--dry-run` | - | Dry run mode - show what would be done without making changes | `false` |
+| `--log-level` | - | Logging level (trace, debug, info, warn, error) | `info` |
 
 ## Commands
 
@@ -39,6 +38,9 @@ translator translate [PATH] [OPTIONS]
 | `--provider` | `-p` | Translation provider (deeplx, llm, tencent) | From config |
 | `--include` | - | Include patterns (comma-separated) | From config |
 | `--exclude` | - | Exclude patterns (comma-separated) | From config |
+| `--concurrency` | - | Number of files processed in parallel | From config |
+| `--batch-size` | - | Number of texts per translation request | From config |
+| `--dry-run` | - | Show what would be changed without writing files | `false` |
 
 **Examples:**
 

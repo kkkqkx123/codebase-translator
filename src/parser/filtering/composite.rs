@@ -117,7 +117,7 @@ impl CompositeFilter {
             return false;
         }
 
-        debug!(text = %text, "Text passed all filter checks");
+        debug!(text_len = text.len(), "Text passed all filter checks");
         true
     }
 }
@@ -144,7 +144,7 @@ impl Filter for CompositeFilter {
             return false;
         }
 
-        debug!(text = %text, "Text passed all filter checks");
+        debug!(text_len = text.len(), "Text passed all filter checks");
         true
     }
 

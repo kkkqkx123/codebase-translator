@@ -214,11 +214,7 @@ impl Filter for LanguageOnlyFilter {
         }
 
         // Second check: format protection (optional)
-        if self.should_filter_by_protection(text) {
-            return false;
-        }
-
-        true
+        !self.should_filter_by_protection(text)
     }
 
     fn name(&self) -> &str {

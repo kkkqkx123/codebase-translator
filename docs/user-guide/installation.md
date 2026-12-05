@@ -170,10 +170,10 @@ sudo cp target/release/translator /usr/local/bin/
 - `tokio`: 异步运行时
 - `reqwest`: HTTP 客户端
 - `serde`: 序列化/反序列化
-- `tree-sitter`: 代码解析
-- `whatlang`: 语言检测
+- `encoding_rs`: 编码转换
+- `rayon`: 文件级并行处理
+- `glob`: 文件模式匹配
 - `tracing`: 日志框架
-- `anyhow`: 错误处理
 - `thiserror`: 错误派生
 
 完整依赖列表请查看 `Cargo.toml` 文件。

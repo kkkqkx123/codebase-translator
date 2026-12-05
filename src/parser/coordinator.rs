@@ -337,55 +337,45 @@ impl ParserCoordinator {
 
         units = self.deduplicate_units(units, custom_units, sm_units);
 
-        units.sort_by(|a, b| a.start_pos.offset.cmp(&b.start_pos.offset));
+        units.sort_by_key(|a| a.start_pos.offset);
 
         Ok(units)
     }
 
-    /// Deduplicate translation units to avoid overlapping or duplicate entries.
+    /// Deduplicate translation units to avoid duplicate or overlapping entries.
+    ///
+    /// Explicit custom and state-machine patterns win over builtin scanner
+    /// units when ranges overlap, so the same source range is never replaced
+    /// twice while user-configured patterns remain visible.
     fn deduplicate_units(
         &self,
         base: Vec<TranslationUnit>,
         custom: Vec<TranslationUnit>,
         sm: Vec<TranslationUnit>,
     ) -> Vec<TranslationUnit> {
-        use std::collections::HashSet;
+        let mut accepted: Vec<TranslationUnit> = Vec::new();
 
-        let mut result = base;
-        let mut seen: HashSet<(usize, usize, String)> = HashSet::new();
+        for unit in custom.into_iter().chain(sm).chain(base) {
+            let start = unit.start_pos.offset;
+            let end = unit.end_pos.offset;
 
-        for unit in &result {
-            let key = (
-                unit.start_pos.offset,
-                unit.end_pos.offset,
-                unit.content.clone(),
-            );
-            seen.insert(key);
-        }
+            let overlaps = accepted
+                .iter()
+                .any(|existing| start < existing.end_pos.offset && end > existing.start_pos.offset);
 
-        for unit in custom {
-            let key = (
-                unit.start_pos.offset,
-                unit.end_pos.offset,
-                unit.content.clone(),
-            );
-            if seen.insert(key) {
-                result.push(unit);
+            if overlaps {
+                tracing::debug!(
+                    start = start,
+                    end = end,
+                    "Skipping overlapping translation unit"
+                );
+                continue;
             }
+
+            accepted.push(unit);
         }
 
-        for unit in sm {
-            let key = (
-                unit.start_pos.offset,
-                unit.end_pos.offset,
-                unit.content.clone(),
-            );
-            if seen.insert(key) {
-                result.push(unit);
-            }
-        }
-
-        result
+        accepted
     }
 
     /// Parse file with scanner.

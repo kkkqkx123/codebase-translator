@@ -90,12 +90,18 @@ Cache 模块提供翻译缓存系统，基于文件哈希实现智能增量翻�
 
 ```rust
 CacheEntry {
-    file_hash: String,      // SHA-256 文件内容哈希
-    config_hash: String,    // 配置哈希，配置变化时缓存失效
-    timestamp: u64,         // 缓存时间戳
-    units: Vec<TranslationUnit>,  // 翻译单元
+    file_hash: String,           // SHA-256 文件内容哈希
+    file_path: String,           // 文件路径
+    last_modified: i64,          // 文件修改时间（秒）
+    is_translated: bool,         // 是否已完成翻译
+    translation_timestamp: i64,  // 翻译完成时间
+    cache_mode: String,          // local / global
+    project_fingerprint: String, // 项目指纹
+    config_hash: String,         // 配置哈希，配置变化时缓存失效
 }
 ```
+
+缓存只保存文件级元数据，命中后跳过整个文件；不保存翻译单元。
 
 ### 2. 缓存失效机制
 
@@ -106,7 +112,7 @@ CacheEntry {
 ### 3. 存储优化
 
 - **索引优化**：72字节的固定大小索引条目，快速定位
-- **数据压缩**：可选 Brotli/flate2 压缩减少存储空间
+- **数据结构**：MessagePack 序列化 + CRC32 校验，不额外压缩
 - **延迟写入**：批量写入减少 I/O 操作
 
 ### 4. 线程安全

@@ -1,6 +1,6 @@
 //! Directory walker and file system scanner
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tracing::{debug, info};
 
 use crate::core::error::Result;
@@ -28,39 +28,51 @@ impl FSScanner {
         };
 
         let path_display = gitignore_path.display().to_string();
+        let base_dir = gitignore_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
 
-        if !gitignore_path.exists() {
+        let mut patterns: Vec<String> = Vec::new();
+        if gitignore_path.exists() {
+            match std::fs::read_to_string(&gitignore_path) {
+                Ok(content) => patterns.extend(content.lines().map(|line| line.to_string())),
+                Err(e) => {
+                    debug!(
+                        path = %path_display,
+                        error = %e,
+                        "Failed to read .gitignore"
+                    );
+                }
+            }
+        } else {
             debug!(path = %path_display, ".gitignore not found");
+        }
+
+        patterns.extend(opts.gitignore_patterns.iter().cloned());
+
+        if patterns.is_empty() {
             return None;
         }
 
-        match GitignoreMatcher::from_path(&gitignore_path) {
-            Ok(matcher) => {
-                debug!(
-                    path = %path_display,
-                    patterns_count = matcher.patterns.len(),
-                    "Loaded .gitignore"
-                );
-                Some(matcher)
-            }
-            Err(e) => {
-                debug!(
-                    path = %path_display,
-                    error = %e,
-                    "Failed to load .gitignore"
-                );
-                None
-            }
-        }
+        let matcher = GitignoreMatcher::new(patterns, base_dir);
+        debug!(
+            path = %path_display,
+            patterns_count = matcher.patterns.len(),
+            "Loaded gitignore rules"
+        );
+        Some(matcher)
     }
 
     /// Scan a single file and return it as a FileEntry if it matches include/exclude patterns
     fn scan_single_file(&self, file_path: &Path, opts: &ScanOptions) -> Result<Vec<FileEntry>> {
         let gitignore = self.load_gitignore(opts);
+        let root = file_path.parent().unwrap_or_else(|| Path::new("."));
 
         // Check if file matches include/exclude patterns
         if !self.should_include_file(
             file_path,
+            root,
             &opts.include_patterns,
             &opts.exclude_patterns,
             &gitignore,
@@ -123,7 +135,16 @@ impl FSScanner {
         info!("Starting directory scan: {}", abs_dir.display());
 
         let mut file_count = 0;
-        self.walk_dir(&abs_dir, opts, entries, &mut file_count, gitignore)?;
+        let mut visited = std::collections::HashSet::new();
+        self.walk_dir(
+            &abs_dir,
+            &abs_dir,
+            opts,
+            entries,
+            &mut file_count,
+            gitignore,
+            &mut visited,
+        )?;
 
         debug!(
             directory = %abs_dir.display(),
@@ -134,14 +155,23 @@ impl FSScanner {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn walk_dir(
         &self,
         dir: &Path,
+        root: &Path,
         opts: &ScanOptions,
         entries: &mut Vec<FileEntry>,
         file_count: &mut usize,
         gitignore: &Option<GitignoreMatcher>,
+        visited: &mut std::collections::HashSet<PathBuf>,
     ) -> Result<()> {
+        let canonical_dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        if !visited.insert(canonical_dir) {
+            debug!(dir = %dir.display(), "Skipping already visited directory");
+            return Ok(());
+        }
+
         let entries_iter = std::fs::read_dir(dir).map_err(|e| {
             crate::core::error::TranslateError::Io(format!(
                 "failed to read directory {}: {}",
@@ -169,15 +199,54 @@ impl FSScanner {
                 ))
             })?;
 
+            if file_type.is_symlink() {
+                if !opts.follow_symlinks {
+                    debug!(path = %path.display(), "Skipping symlink");
+                    continue;
+                }
+
+                let target_metadata = match std::fs::metadata(&path) {
+                    Ok(metadata) => metadata,
+                    Err(e) => {
+                        debug!(
+                            path = %path.display(),
+                            error = %e,
+                            "Skipping broken symlink"
+                        );
+                        continue;
+                    }
+                };
+
+                if target_metadata.is_dir() {
+                    if self.should_exclude_dir(&path, root, &opts.exclude_patterns, gitignore) {
+                        debug!(dir = %path.display(), "Skipping excluded symlink directory");
+                        continue;
+                    }
+                    self.walk_dir(&path, root, opts, entries, file_count, gitignore, visited)?;
+                } else if target_metadata.is_file()
+                    && self.should_include_file(
+                        &path,
+                        root,
+                        &opts.include_patterns,
+                        &opts.exclude_patterns,
+                        gitignore,
+                    )
+                {
+                    self.push_file_entry(&path, root, target_metadata, entries, file_count)?;
+                }
+                continue;
+            }
+
             if file_type.is_dir() {
-                if self.should_exclude_dir(&path, &opts.exclude_patterns, gitignore) {
+                if self.should_exclude_dir(&path, root, &opts.exclude_patterns, gitignore) {
                     debug!(dir = %path.display(), "Skipping excluded directory");
                     continue;
                 }
-                self.walk_dir(&path, opts, entries, file_count, gitignore)?;
+                self.walk_dir(&path, root, opts, entries, file_count, gitignore, visited)?;
             } else if file_type.is_file() {
                 if !self.should_include_file(
                     &path,
+                    root,
                     &opts.include_patterns,
                     &opts.exclude_patterns,
                     gitignore,
@@ -193,43 +262,51 @@ impl FSScanner {
                     ))
                 })?;
 
-                let relative_path = path
-                    .strip_prefix(&opts.root_path)
-                    .unwrap_or(&path)
-                    .to_path_buf();
-
-                let file_entry = FileEntry {
-                    path: path.clone(),
-                    relative_path,
-                    size: metadata.len(),
-                    modified: metadata.modified().map_err(|e| {
-                        crate::core::error::TranslateError::Io(format!(
-                            "failed to get modified time for {}: {}",
-                            path.display(),
-                            e
-                        ))
-                    })?,
-                };
-
-                debug!(
-                    path = %path.display(),
-                    size = file_entry.size,
-                    "Found file"
-                );
-
-                entries.push(file_entry);
-                *file_count += 1;
-            } else if file_type.is_symlink() && !opts.follow_symlinks {
-                debug!(path = %path.display(), "Skipping symlink");
+                self.push_file_entry(&path, root, metadata, entries, file_count)?;
             }
         }
 
         Ok(())
     }
 
+    fn push_file_entry(
+        &self,
+        path: &Path,
+        root: &Path,
+        metadata: std::fs::Metadata,
+        entries: &mut Vec<FileEntry>,
+        file_count: &mut usize,
+    ) -> Result<()> {
+        let relative_path = path.strip_prefix(root).unwrap_or(path).to_path_buf();
+
+        let file_entry = FileEntry {
+            path: path.to_path_buf(),
+            relative_path,
+            size: metadata.len(),
+            modified: metadata.modified().map_err(|e| {
+                crate::core::error::TranslateError::Io(format!(
+                    "failed to get modified time for {}: {}",
+                    path.display(),
+                    e
+                ))
+            })?,
+        };
+
+        debug!(
+            path = %path.display(),
+            size = file_entry.size,
+            "Found file"
+        );
+
+        entries.push(file_entry);
+        *file_count += 1;
+        Ok(())
+    }
+
     fn should_include_file(
         &self,
         path: &Path,
+        root: &Path,
         include_patterns: &[String],
         exclude_patterns: &[String],
         gitignore: &Option<GitignoreMatcher>,
@@ -237,7 +314,7 @@ impl FSScanner {
         if !include_patterns.is_empty() {
             let matched = include_patterns
                 .iter()
-                .any(|pattern| self.match_pattern(path, pattern));
+                .any(|pattern| self.match_pattern(path, root, pattern));
 
             if !matched {
                 return false;
@@ -246,7 +323,7 @@ impl FSScanner {
 
         if exclude_patterns
             .iter()
-            .any(|pattern| self.match_pattern(path, pattern))
+            .any(|pattern| self.match_pattern(path, root, pattern))
         {
             return false;
         }
@@ -263,12 +340,13 @@ impl FSScanner {
     fn should_exclude_dir(
         &self,
         path: &Path,
+        root: &Path,
         exclude_patterns: &[String],
         gitignore: &Option<GitignoreMatcher>,
     ) -> bool {
         if exclude_patterns
             .iter()
-            .any(|pattern| self.match_pattern(path, pattern))
+            .any(|pattern| self.match_pattern(path, root, pattern))
         {
             return true;
         }
@@ -282,23 +360,34 @@ impl FSScanner {
         false
     }
 
-    fn match_pattern(&self, path: &Path, pattern: &str) -> bool {
-        let path_str = path.to_string_lossy();
+    fn match_pattern(&self, path: &Path, root: &Path, pattern: &str) -> bool {
+        let relative = path.strip_prefix(root).unwrap_or(path);
+        let relative_str = relative.to_string_lossy().replace('\\', "/");
 
         if pattern.contains("**") {
-            return self.match_recursive_pattern(&path_str, pattern);
+            return self.match_recursive_pattern(&relative_str, pattern);
         }
 
-        glob::Pattern::new(pattern)
-            .map(|p| p.matches_path(path))
+        let Ok(glob_pattern) = glob::Pattern::new(pattern) else {
+            return false;
+        };
+
+        if glob_pattern.matches_path(relative) {
+            return true;
+        }
+
+        relative
+            .file_name()
+            .map(|name| glob_pattern.matches_path(Path::new(name)))
             .unwrap_or(false)
     }
 
     fn match_recursive_pattern(&self, path: &str, pattern: &str) -> bool {
+        let path = path.replace('\\', "/");
         let pattern_parts: Vec<&str> = pattern.split("**").collect();
 
         if pattern_parts.len() == 1 {
-            return path == pattern;
+            return path.as_str() == pattern;
         }
 
         let prefix = pattern_parts[0].trim_end_matches('/');
@@ -314,7 +403,7 @@ impl FSScanner {
                 if suffix_parts.len() == 2 {
                     let suffix_prefix = suffix_parts[0];
                     let suffix_suffix = suffix_parts[1];
-                    let filename = path.rsplit('/').next().unwrap_or(path);
+                    let filename = path.rsplit('/').next().unwrap_or(path.as_str());
                     return filename.starts_with(suffix_prefix)
                         && filename.ends_with(suffix_suffix);
                 }

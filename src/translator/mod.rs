@@ -240,15 +240,44 @@ fn create_batch_options(
     global_config: &GlobalConfig,
     project_config: &ProjectConfig,
 ) -> common::BatchOptions {
+    let rate_limit = effective_rate_limit(global_config);
+
     common::BatchOptions {
-        rate_limit: global_config.limits.rate_limit,
+        rate_limit,
         workers: project_config.translate.concurrency.max(1),
         max_retries: 3,
         limit_policy: Some(common::LimitPolicy {
-            rate_limit: global_config.limits.rate_limit,
+            rate_limit,
             max_char_count: 5000,
             split_max_chars: global_config.limits.split_max_chars as usize,
         }),
         batch_size: project_config.translate.batch_size.max(1),
     }
+}
+
+fn effective_rate_limit(global_config: &GlobalConfig) -> u32 {
+    let mut limits = Vec::new();
+
+    for provider in global_config.get_enabled_providers() {
+        match provider.to_lowercase().as_str() {
+            "deeplx" => limits.push(global_config.deeplx.rate_limit),
+            "tencent" => limits.push(global_config.tencent.rate_limit),
+            "llm" => limits.extend(
+                global_config
+                    .llm
+                    .providers
+                    .iter()
+                    .map(|provider| provider.rate_limit),
+            ),
+            _ => {}
+        }
+    }
+
+    limits.push(global_config.limits.rate_limit);
+
+    limits
+        .into_iter()
+        .filter(|limit| *limit > 0)
+        .min()
+        .unwrap_or(10)
 }

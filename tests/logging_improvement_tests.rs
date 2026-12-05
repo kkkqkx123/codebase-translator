@@ -67,7 +67,7 @@ mod logging_improvement_tests {
 
         // 测试默认配置中 span_events 为 false
         let default_config = LoggingConfig::default();
-        assert_eq!(default_config.span_events, false);
+        assert!(!default_config.span_events);
 
         // 测试自定义配置
         let custom_config = LoggingConfig {
@@ -77,6 +77,6 @@ mod logging_improvement_tests {
             format: "pretty".to_string(),
             span_events: true,
         };
-        assert_eq!(custom_config.span_events, true);
+        assert!(custom_config.span_events);
     }
 }

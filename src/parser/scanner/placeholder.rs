@@ -49,7 +49,7 @@ impl PlaceholderProtector {
 
         let mut result = text.to_string();
         let mut sorted = region.placeholders.clone();
-        sorted.sort_by(|a, b| b.start.cmp(&a.start));
+        sorted.sort_by_key(|a| std::cmp::Reverse(a.start));
 
         for (idx, placeholder) in sorted.iter().enumerate() {
             let marker = self.make_marker(region.placeholders.len() - 1 - idx);

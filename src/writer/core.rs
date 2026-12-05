@@ -42,8 +42,11 @@ impl TranslationApplier {
         let multiline_units: Vec<&TranslationUnit> = units
             .iter()
             .filter(|u| {
-                // Multi-line units have different start/end lines OR content contains newlines
-                u.start_pos.line != u.end_pos.line || u.content.contains('\n')
+                // Multi-line units have different start/end lines, or their
+                // content/raw match spans multiple lines.
+                u.start_pos.line != u.end_pos.line
+                    || u.content.contains('\n')
+                    || u.raw_match.as_ref().is_some_and(|raw| raw.contains('\n'))
             })
             .collect();
 

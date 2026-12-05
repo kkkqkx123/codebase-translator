@@ -71,6 +71,23 @@ pub fn calculate_config_hash(config: &ProjectConfig) -> String {
     }
     hasher.update(b"|filter_max_length:");
     hasher.update(config.filter.max_length.to_string().as_bytes());
+    hasher.update(b"|filter_min_length:");
+    hasher.update(config.filter.min_length.to_string().as_bytes());
+    hasher.update(b"|filter_extract_languages:");
+    for lang in &config.filter.extract_languages {
+        hasher.update(lang.as_bytes());
+        hasher.update(b",");
+    }
+    hasher.update(b"|filter_placeholder_patterns:");
+    for pattern in &config.filter.placeholder_patterns {
+        hasher.update(pattern.as_bytes());
+        hasher.update(b",");
+    }
+    hasher.update(b"|filter_code_patterns:");
+    for pattern in &config.filter.code_patterns {
+        hasher.update(pattern.as_bytes());
+        hasher.update(b",");
+    }
     hasher.update(b"|filter_allow_placeholders:");
     hasher.update(if config.filter.allow_placeholders {
         b"1"

@@ -63,16 +63,53 @@ impl LineApplier {
     /// Calculate character positions for a translation unit
     fn calculate_char_positions(line: &str, unit: &TranslationUnit) -> (usize, usize) {
         if let Some(raw_match) = &unit.raw_match {
+            // Prefer the parser-reported byte offset. This avoids replacing the
+            // wrong occurrence when the same raw text appears multiple times.
+            let prefix_len = raw_match.find(&unit.content).unwrap_or(0);
+            let content_start = unit.start_pos.column.saturating_sub(1);
+            if content_start >= prefix_len {
+                let start_byte = content_start - prefix_len;
+                let end_byte = start_byte + raw_match.len();
+                if end_byte <= line.len()
+                    && line.is_char_boundary(start_byte)
+                    && line.is_char_boundary(end_byte)
+                    && &line[start_byte..end_byte] == raw_match.as_str()
+                {
+                    return (
+                        byte_to_char_pos(line, start_byte),
+                        byte_to_char_pos(line, end_byte),
+                    );
+                }
+            }
+
+            // Fallback: find a unique occurrence on this line
             if let Some(pos) = line.find(raw_match) {
-                // pos is byte position, convert to char position
-                let start = byte_to_char_pos(line, pos);
-                let end = byte_to_char_pos(line, pos + raw_match.len());
-                return (start, end);
+                if line[pos + raw_match.len()..].find(raw_match).is_none() {
+                    return (
+                        byte_to_char_pos(line, pos),
+                        byte_to_char_pos(line, pos + raw_match.len()),
+                    );
+                }
+            }
+
+            // Some callers report the raw match with extra delimiters that
+            // cannot be found verbatim on the line. Fall back to replacing the
+            // extracted content while preserving surrounding quotes/markers.
+            if !unit.content.is_empty() {
+                if let Some(pos) = line.find(&unit.content) {
+                    if line[pos + unit.content.len()..]
+                        .find(&unit.content)
+                        .is_none()
+                    {
+                        return (
+                            byte_to_char_pos(line, pos),
+                            byte_to_char_pos(line, pos + unit.content.len()),
+                        );
+                    }
+                }
             }
         }
 
-        // Fall back to column positions from tree-sitter (byte-based)
-        // Convert to char positions
         let start_col = unit.start_pos.column.saturating_sub(1);
         let end_col = unit.end_pos.column.saturating_sub(1);
         (

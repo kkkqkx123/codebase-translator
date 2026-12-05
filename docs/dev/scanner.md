@@ -1,5 +1,7 @@
 # Scanner Module Design
 
+> 说明：本文档包含早期设计草案。当前实现使用自研 `GitignoreMatcher`，并未依赖 `ignore` crate；include/exclude 匹配基于相对路径。
+
 ## 概述
 
 Scanner 模块提供文件系统扫描功能，根据 include/exclude 模式筛选文件，支持 .gitignore 规则，为翻译系统提供文件发现和过滤能力。
