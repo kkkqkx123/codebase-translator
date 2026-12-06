@@ -437,6 +437,19 @@ impl ParserCoordinator {
             );
             let check_code_patterns = !is_comment;
 
+            // Skip comments that consist purely of code (no natural-language
+            // letters), e.g. "// items[0]" or doc comments that are only a
+            // fenced code block. Controlled by filter.detect_code_patterns.
+            if is_comment
+                && self.filter.detect_code_patterns_enabled()
+                && crate::parser::filtering::checks::PureCodeCommentDetector::is_pure_code(
+                    &text,
+                    region.region_type == TextRegionType::DocComment,
+                )
+            {
+                continue;
+            }
+
             if !self
                 .filter
                 .should_translate_with_options(&text, check_code_patterns)

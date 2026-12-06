@@ -88,6 +88,11 @@ impl CompositeFilter {
         self.pattern.contains_code_pattern(text)
     }
 
+    /// Whether code-pattern detection is enabled (filter.detect_code_patterns)
+    pub fn detect_code_patterns_enabled(&self) -> bool {
+        self.pattern.detect_code_patterns()
+    }
+
     /// Check if text should be translated with options
     ///
     /// # Arguments
@@ -95,6 +100,10 @@ impl CompositeFilter {
     /// * `check_code_patterns` - Whether to check for code patterns (false for comments)
     pub fn should_translate_with_options(&self, text: &str, check_code_patterns: bool) -> bool {
         if let Some(ref lang_filter) = self.language_only {
+            // language_only 模式仍需长度闸门，防止超长文本超出翻译 API 上限
+            if !self.length.should_translate(text) {
+                return false;
+            }
             return lang_filter.should_translate(text);
         }
 
@@ -125,6 +134,10 @@ impl CompositeFilter {
 impl Filter for CompositeFilter {
     fn should_translate(&self, text: &str) -> bool {
         if let Some(ref lang_filter) = self.language_only {
+            // language_only 模式仍需长度闸门，防止超长文本超出翻译 API 上限
+            if !self.length.should_translate(text) {
+                return false;
+            }
             return lang_filter.should_translate(text);
         }
 
@@ -344,5 +357,23 @@ mod tests {
         assert!(filter.should_translate("Hello 你好"));
         assert!(filter.should_translate("Hello こんにちは"));
         assert!(!filter.should_translate("Hello World"));
+    }
+
+    #[test]
+    fn test_language_only_mode_respects_length_limits() {
+        // language_only mode skips keyword/pattern filtering but must still
+        // enforce min/max length so oversized text never reaches translation
+        // APIs with hard character limits (DeepLX 5000, Tencent 6000).
+        let config = FilterConfig {
+            extract_languages: vec!["ZH".to_string()],
+            min_length: 2,
+            max_length: 10,
+            ..Default::default()
+        };
+        let filter = CompositeFilter::new(config).unwrap();
+
+        assert!(filter.should_translate("你好世界"));
+        assert!(!filter.should_translate("你")); // below min_length
+        assert!(!filter.should_translate(&"你好世界啊真好啊".repeat(2))); // 14 chars > 10
     }
 }

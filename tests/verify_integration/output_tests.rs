@@ -27,6 +27,7 @@ fn create_test_match(
         extracted_text: extracted_text.to_string(),
         position: Position::new(line, col, 0),
         raw_match: None,
+        will_translate: true,
         metadata: Default::default(),
     }
 }
@@ -35,6 +36,8 @@ fn create_test_summary(total_files: usize, total_matches: usize) -> VerifySummar
     VerifySummary {
         total_files,
         total_matches,
+        translatable: total_matches,
+        skipped: 0,
         patterns_used: vec![("comment".to_string(), 1), ("error".to_string(), 1)]
             .into_iter()
             .collect(),
@@ -234,6 +237,8 @@ fn test_output_formatter_multiple_matches() {
     let summary = VerifySummary {
         total_files: 3,
         total_matches: 3,
+        translatable: 3,
+        skipped: 0,
         patterns_used: vec![
             ("comment".to_string(), 1),
             ("error".to_string(), 1),
@@ -306,6 +311,8 @@ fn test_output_formatter_pattern_types() {
     let summary = VerifySummary {
         total_files: 3,
         total_matches: 3,
+        translatable: 3,
+        skipped: 0,
         patterns_used: vec![
             ("comment".to_string(), 1),
             ("error".to_string(), 1),
@@ -378,6 +385,8 @@ fn test_output_formatter_categories() {
     let summary = VerifySummary {
         total_files: 3,
         total_matches: 3,
+        translatable: 3,
+        skipped: 0,
         patterns_used: vec![
             ("comment".to_string(), 1),
             ("error".to_string(), 1),
@@ -450,6 +459,8 @@ fn test_output_formatter_file_extensions() {
     let summary = VerifySummary {
         total_files: 3,
         total_matches: 3,
+        translatable: 3,
+        skipped: 0,
         patterns_used: vec![
             ("comment".to_string(), 1),
             ("error".to_string(), 1),

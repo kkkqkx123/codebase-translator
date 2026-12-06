@@ -58,6 +58,7 @@ impl OutputFormatter {
                 "Line",
                 "Extracted Text",
                 "Raw Match",
+                "Translate",
             ]);
         } else {
             table.set_header(vec![
@@ -80,6 +81,7 @@ impl OutputFormatter {
                     m.position.line.to_string(),
                     Self::truncate_text(&m.extracted_text, 40),
                     m.raw_match.clone().unwrap_or_else(|| "-".to_string()),
+                    if m.will_translate { "yes" } else { "no" }.to_string(),
                 ]);
             } else {
                 table.add_row(vec![
@@ -100,6 +102,8 @@ impl OutputFormatter {
             output.push_str("=== Summary ===\n");
             output.push_str(&format!("Total files: {}\n", summary.total_files));
             output.push_str(&format!("Total matches: {}\n", summary.total_matches));
+            output.push_str(&format!("Will be translated: {}\n", summary.translatable));
+            output.push_str(&format!("Skipped by filters: {}\n", summary.skipped));
 
             if !summary.patterns_used.is_empty() {
                 output.push_str("\nPatterns used:\n");
@@ -155,6 +159,7 @@ impl OutputFormatter {
                 "column",
                 "extracted_text",
                 "raw_match",
+                "will_translate",
             ])
             .map_err(|e| TranslateError::Parse(format!("Failed to write CSV header: {}", e)))?;
         } else {
@@ -180,6 +185,7 @@ impl OutputFormatter {
                     &m.position.column.to_string(),
                     &m.extracted_text,
                     &m.raw_match.clone().unwrap_or_default(),
+                    &m.will_translate.to_string(),
                 ])
                 .map_err(|e| TranslateError::Parse(format!("Failed to write CSV record: {}", e)))?;
             } else {

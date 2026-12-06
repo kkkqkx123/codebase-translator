@@ -310,6 +310,39 @@ impl FormatProtector {
         }
         result
     }
+
+    /// Protect JavaScript template-literal placeholders: `${...}`
+    ///
+    /// Applied last (after printf/Python/Rust) so expression contents that
+    /// contain braces (e.g. `${map[key]}`) are handled as a single unit.
+    pub fn protect_template_format(text: &str) -> (String, Vec<(usize, String)>) {
+        let mut replacements = Vec::new();
+        let mut result = text.to_string();
+        let mut idx = 0;
+
+        let re = regex::Regex::new(r"\$\{[^}]{0,200}\}").expect("Invalid regex");
+
+        for cap in re.captures_iter(text) {
+            if let Some(m) = cap.get(0) {
+                let marker = format!("__TPL_{}__", idx);
+                replacements.push((idx, m.as_str().to_string()));
+                result = result.replacen(m.as_str(), &marker, 1);
+                idx += 1;
+            }
+        }
+
+        (result, replacements)
+    }
+
+    /// Restore JavaScript template-literal placeholders
+    pub fn restore_template_format(text: &str, replacements: &[(usize, String)]) -> String {
+        let mut result = text.to_string();
+        for (idx, original) in replacements.iter().rev() {
+            let marker = format!("__TPL_{}__", idx);
+            result = result.replace(&marker, original);
+        }
+        result
+    }
 }
 
 #[cfg(test)]

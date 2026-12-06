@@ -61,6 +61,16 @@ impl LanguageFilter {
                 if self.quick_detector.has_cjk(text) {
                     return false;
                 }
+                // Diacritic Latin letters (é, ü, ß, ...) usually indicate
+                // another Latin-script language, not English already translated
+                if self.quick_detector.has_diacritic_latin(text) {
+                    return false;
+                }
+                // Language-level check: distinguish English from other
+                // Latin-script languages (all-ASCII French/German/... text)
+                if !self.quick_detector.is_english(text) {
+                    return false;
+                }
                 true
             }
             "ZH" | "ZH-CN" | "ZH-TW" => {
@@ -129,7 +139,10 @@ impl LanguageFilter {
                     }
                 }
                 "EN" | "EN-US" | "EN-GB" => {
-                    if self.quick_detector.is_latin(text) {
+                    // Language-level check: only treat genuinely English text
+                    // as English source (all-ASCII French/German/... would
+                    // previously be misclassified as Latin = English)
+                    if self.quick_detector.is_english(text) {
                         return true;
                     }
                 }
@@ -333,5 +346,31 @@ mod tests {
 
         assert!(filter.should_translate("Привет мир"));
         assert!(!filter.should_translate("Hello World"));
+    }
+
+    #[test]
+    fn test_english_target_with_diacritics_not_skipped() {
+        // Latin-script languages with diacritics must not be treated as
+        // "already English" when the target language is EN.
+        let filter = create_filter(vec!["AUTO"], "EN");
+
+        assert!(filter.should_translate("Café est fermé")); // French
+        assert!(filter.should_translate("Straße ist groß")); // German
+        assert!(!filter.should_translate("Hello World")); // plain English stays skipped
+    }
+
+    #[test]
+    fn test_all_ascii_latin_sentences_are_translated_to_english() {
+        // Full-ASCII French/German/Spanish sentences must not be classified
+        // as "already English": whatlang distinguishes them at language level.
+        let filter = create_filter(vec!["AUTO"], "EN");
+
+        assert!(filter.should_translate("Le chat est sur la table"));
+        assert!(filter.should_translate("Der Zug fährt um acht Uhr"));
+        assert!(filter.should_translate("El perro corre en el parque"));
+
+        // Genuine English sentences of similar shape stay skipped
+        assert!(!filter.should_translate("The cat sits on the mat"));
+        assert!(!filter.should_translate("The train leaves at eight"));
     }
 }

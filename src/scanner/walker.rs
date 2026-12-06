@@ -3,10 +3,96 @@
 use std::path::{Path, PathBuf};
 use tracing::{debug, info};
 
+use globset::{Glob, GlobSet, GlobSetBuilder};
+
 use crate::core::error::Result;
 use crate::core::models::FileEntry;
 use crate::scanner::gitignore::GitignoreMatcher;
 use crate::scanner::r#trait::{ScanOptions, Scanner};
+
+/// Pre-compiled glob matchers for include/exclude patterns.
+///
+/// Built once per scan so pattern compilation is not repeated per file.
+/// Exclusion patterns ending with `/**` additionally record their base path
+/// so that the base directory itself can be pruned during traversal
+/// (`vendor/**` also excludes the `vendor` directory).
+struct CompiledPatterns {
+    include: GlobSet,
+    exclude: GlobSet,
+    exclude_dir_prefixes: Vec<String>,
+}
+
+impl CompiledPatterns {
+    fn from_options(opts: &ScanOptions) -> Self {
+        let mut include_builder = GlobSetBuilder::new();
+        for pattern in &opts.include_patterns {
+            if let Ok(glob) = Glob::new(pattern) {
+                include_builder.add(glob);
+            }
+        }
+
+        let mut exclude_builder = GlobSetBuilder::new();
+        let mut exclude_dir_prefixes = Vec::new();
+        for pattern in &opts.exclude_patterns {
+            if let Ok(glob) = Glob::new(pattern) {
+                exclude_builder.add(glob);
+            }
+            let trimmed = pattern.trim_end_matches('/');
+            if let Some(base) = trimmed.strip_suffix("/**") {
+                if !base.is_empty() {
+                    exclude_dir_prefixes.push(base.to_string());
+                }
+            }
+        }
+
+        let empty = || GlobSet::empty();
+        Self {
+            include: include_builder.build().unwrap_or_else(|_| empty()),
+            exclude: exclude_builder.build().unwrap_or_else(|_| empty()),
+            exclude_dir_prefixes,
+        }
+    }
+
+    /// Match a file against the include/exclude glob sets.
+    ///
+    /// Falls back to filename-only matching so patterns like `*.min.js`
+    /// match files in any directory (legacy behavior preserved).
+    fn include_file(&self, path: &Path, root: &Path) -> bool {
+        let relative = path.strip_prefix(root).unwrap_or(path);
+        let rel_str = relative.to_string_lossy().replace('\\', "/");
+
+        if !self.include.is_empty() {
+            let matched = self.include.is_match(&rel_str)
+                || relative
+                    .file_name()
+                    .map(|n| self.include.is_match(n.to_string_lossy().as_ref()))
+                    .unwrap_or(false);
+            if !matched {
+                return false;
+            }
+        }
+
+        !(self.exclude.is_match(&rel_str)
+            || relative
+                .file_name()
+                .map(|n| self.exclude.is_match(n.to_string_lossy().as_ref()))
+                .unwrap_or(false))
+    }
+
+    /// Match a directory for pruning: direct glob match or `dir/**` base.
+    fn exclude_dir(&self, path: &Path, root: &Path) -> bool {
+        let relative = path.strip_prefix(root).unwrap_or(path);
+        let rel_str = relative.to_string_lossy().replace('\\', "/");
+
+        if self.exclude.is_match(&rel_str) {
+            return true;
+        }
+
+        self.exclude_dir_prefixes
+            .iter()
+            .any(|base| rel_str.as_str() == base || rel_str.starts_with(&format!("{}/", base)))
+    }
+}
 
 /// File system scanner implementation
 pub struct FSScanner;
@@ -67,16 +153,11 @@ impl FSScanner {
     /// Scan a single file and return it as a FileEntry if it matches include/exclude patterns
     fn scan_single_file(&self, file_path: &Path, opts: &ScanOptions) -> Result<Vec<FileEntry>> {
         let gitignore = self.load_gitignore(opts);
+        let compiled = CompiledPatterns::from_options(opts);
         let root = file_path.parent().unwrap_or_else(|| Path::new("."));
 
         // Check if file matches include/exclude patterns
-        if !self.should_include_file(
-            file_path,
-            root,
-            &opts.include_patterns,
-            &opts.exclude_patterns,
-            &gitignore,
-        ) {
+        if !self.should_include_file(file_path, root, &compiled, &gitignore) {
             info!(path = %file_path.display(), "Single file excluded by patterns");
             return Ok(Vec::new());
         }
@@ -123,6 +204,7 @@ impl FSScanner {
         opts: &ScanOptions,
         entries: &mut Vec<FileEntry>,
         gitignore: &Option<GitignoreMatcher>,
+        compiled: &CompiledPatterns,
     ) -> Result<()> {
         let abs_dir = dir.canonicalize().map_err(|e| {
             crate::core::error::TranslateError::Io(format!(
@@ -144,6 +226,7 @@ impl FSScanner {
             &mut file_count,
             gitignore,
             &mut visited,
+            compiled,
         )?;
 
         debug!(
@@ -165,6 +248,7 @@ impl FSScanner {
         file_count: &mut usize,
         gitignore: &Option<GitignoreMatcher>,
         visited: &mut std::collections::HashSet<PathBuf>,
+        compiled: &CompiledPatterns,
     ) -> Result<()> {
         let canonical_dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
         if !visited.insert(canonical_dir) {
@@ -218,19 +302,15 @@ impl FSScanner {
                 };
 
                 if target_metadata.is_dir() {
-                    if self.should_exclude_dir(&path, root, &opts.exclude_patterns, gitignore) {
+                    if self.should_exclude_dir(&path, root, compiled, gitignore) {
                         debug!(dir = %path.display(), "Skipping excluded symlink directory");
                         continue;
                     }
-                    self.walk_dir(&path, root, opts, entries, file_count, gitignore, visited)?;
+                    self.walk_dir(
+                        &path, root, opts, entries, file_count, gitignore, visited, compiled,
+                    )?;
                 } else if target_metadata.is_file()
-                    && self.should_include_file(
-                        &path,
-                        root,
-                        &opts.include_patterns,
-                        &opts.exclude_patterns,
-                        gitignore,
-                    )
+                    && self.should_include_file(&path, root, compiled, gitignore)
                 {
                     self.push_file_entry(&path, root, target_metadata, entries, file_count)?;
                 }
@@ -238,19 +318,15 @@ impl FSScanner {
             }
 
             if file_type.is_dir() {
-                if self.should_exclude_dir(&path, root, &opts.exclude_patterns, gitignore) {
+                if self.should_exclude_dir(&path, root, compiled, gitignore) {
                     debug!(dir = %path.display(), "Skipping excluded directory");
                     continue;
                 }
-                self.walk_dir(&path, root, opts, entries, file_count, gitignore, visited)?;
+                self.walk_dir(
+                    &path, root, opts, entries, file_count, gitignore, visited, compiled,
+                )?;
             } else if file_type.is_file() {
-                if !self.should_include_file(
-                    &path,
-                    root,
-                    &opts.include_patterns,
-                    &opts.exclude_patterns,
-                    gitignore,
-                ) {
+                if !self.should_include_file(&path, root, compiled, gitignore) {
                     continue;
                 }
 
@@ -307,24 +383,10 @@ impl FSScanner {
         &self,
         path: &Path,
         root: &Path,
-        include_patterns: &[String],
-        exclude_patterns: &[String],
+        compiled: &CompiledPatterns,
         gitignore: &Option<GitignoreMatcher>,
     ) -> bool {
-        if !include_patterns.is_empty() {
-            let matched = include_patterns
-                .iter()
-                .any(|pattern| self.match_pattern(path, root, pattern));
-
-            if !matched {
-                return false;
-            }
-        }
-
-        if exclude_patterns
-            .iter()
-            .any(|pattern| self.match_pattern(path, root, pattern))
-        {
+        if !compiled.include_file(path, root) {
             return false;
         }
 
@@ -341,13 +403,10 @@ impl FSScanner {
         &self,
         path: &Path,
         root: &Path,
-        exclude_patterns: &[String],
+        compiled: &CompiledPatterns,
         gitignore: &Option<GitignoreMatcher>,
     ) -> bool {
-        if exclude_patterns
-            .iter()
-            .any(|pattern| self.match_pattern(path, root, pattern))
-        {
+        if compiled.exclude_dir(path, root) {
             return true;
         }
 
@@ -358,60 +417,6 @@ impl FSScanner {
         }
 
         false
-    }
-
-    fn match_pattern(&self, path: &Path, root: &Path, pattern: &str) -> bool {
-        let relative = path.strip_prefix(root).unwrap_or(path);
-        let relative_str = relative.to_string_lossy().replace('\\', "/");
-
-        if pattern.contains("**") {
-            return self.match_recursive_pattern(&relative_str, pattern);
-        }
-
-        let Ok(glob_pattern) = glob::Pattern::new(pattern) else {
-            return false;
-        };
-
-        if glob_pattern.matches_path(relative) {
-            return true;
-        }
-
-        relative
-            .file_name()
-            .map(|name| glob_pattern.matches_path(Path::new(name)))
-            .unwrap_or(false)
-    }
-
-    fn match_recursive_pattern(&self, path: &str, pattern: &str) -> bool {
-        let path = path.replace('\\', "/");
-        let pattern_parts: Vec<&str> = pattern.split("**").collect();
-
-        if pattern_parts.len() == 1 {
-            return path.as_str() == pattern;
-        }
-
-        let prefix = pattern_parts[0].trim_end_matches('/');
-        let suffix = pattern_parts[1].trim_start_matches('/');
-
-        if !prefix.is_empty() && !path.starts_with(prefix) {
-            return false;
-        }
-
-        if !suffix.is_empty() {
-            if suffix.contains('*') {
-                let suffix_parts: Vec<&str> = suffix.split('*').collect();
-                if suffix_parts.len() == 2 {
-                    let suffix_prefix = suffix_parts[0];
-                    let suffix_suffix = suffix_parts[1];
-                    let filename = path.rsplit('/').next().unwrap_or(path.as_str());
-                    return filename.starts_with(suffix_prefix)
-                        && filename.ends_with(suffix_suffix);
-                }
-            }
-            return path.ends_with(suffix);
-        }
-
-        true
     }
 }
 
@@ -458,9 +463,10 @@ impl Scanner for FSScanner {
         }
 
         let gitignore = self.load_gitignore(&opts);
+        let compiled = CompiledPatterns::from_options(&opts);
 
         let mut entries = Vec::new();
-        self.scan_directory(&abs_root, &opts, &mut entries, &gitignore)?;
+        self.scan_directory(&abs_root, &opts, &mut entries, &gitignore, &compiled)?;
         Ok(entries)
     }
 }

@@ -554,15 +554,18 @@ impl TextScanner {
             return false;
         }
 
-        let content_len = region.content_length();
-        if content_len < self.config.min_length || content_len > self.config.max_length {
-            return false;
-        }
-
         let text = match region.extract_content(content) {
             Some(t) => t,
             None => return false,
         };
+
+        // Length thresholds are measured in characters (not bytes) so CJK text
+        // is not truncated earlier than Latin text, and to match translation
+        // APIs whose limits are defined in characters.
+        let content_len = text.chars().count();
+        if content_len < self.config.min_length || content_len > self.config.max_length {
+            return false;
+        }
 
         self.contains_target_language(text)
     }
@@ -840,5 +843,22 @@ const msg = "Hello World";"#;
 
         assert_eq!(regions.len(), 1);
         assert_eq!(regions[0].region_type, TextRegionType::TemplateString);
+    }
+
+    #[test]
+    fn test_scan_length_counts_chars_not_bytes() {
+        // Length limits are measured in characters, not bytes: a 9-char CJK
+        // comment (27 bytes) passes a max_length of 10.
+        let config = ScannerConfig::new(vec!["zh".to_string()])
+            .with_comments(true)
+            .with_min_length(1)
+            .with_max_length(10);
+        let scanner = TextScanner::from_extension("js", config).expect("Failed to create scanner");
+
+        let within_limit = "// 这是十个字符的注释";
+        assert_eq!(scanner.scan(within_limit).len(), 1);
+
+        let over_limit = "// 这是十一字符长度的注释哦"; // 12 chars
+        assert_eq!(scanner.scan(over_limit).len(), 0);
     }
 }

@@ -90,6 +90,11 @@ impl PatternFilter {
         })
     }
 
+    /// Whether code-pattern detection is enabled
+    pub fn detect_code_patterns(&self) -> bool {
+        self.detect_code_patterns
+    }
+
     fn default_placeholder_patterns() -> Vec<Regex> {
         vec![
             Regex::new(r"%[sdvf]").expect("Invalid placeholder regex"),

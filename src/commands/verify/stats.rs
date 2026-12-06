@@ -7,6 +7,10 @@ use super::collector::VerifyMatch;
 pub struct VerifySummary {
     pub total_files: usize,
     pub total_matches: usize,
+    /// Matches the real translation pipeline would translate
+    pub translatable: usize,
+    /// Matches skipped by the real translation pipeline (only >0 with --all)
+    pub skipped: usize,
     pub patterns_used: HashMap<String, usize>,
     pub by_category: HashMap<String, usize>,
     pub by_file_type: HashMap<String, usize>,
@@ -18,6 +22,8 @@ impl VerifySummary {
         Self {
             total_files: 0,
             total_matches: 0,
+            translatable: 0,
+            skipped: 0,
             patterns_used: HashMap::new(),
             by_category: HashMap::new(),
             by_file_type: HashMap::new(),
@@ -42,6 +48,12 @@ impl StatisticsGenerator {
         summary.total_matches = matches.len();
 
         for m in matches {
+            if m.will_translate {
+                summary.translatable += 1;
+            } else {
+                summary.skipped += 1;
+            }
+
             *summary
                 .patterns_used
                 .entry(m.pattern_name.clone())

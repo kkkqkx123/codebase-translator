@@ -37,137 +37,11 @@ impl ContentFilter {
     }
 
     /// Check if text has any translatable content (letters or CJK characters)
+    ///
+    /// Uses `char::is_alphabetic` to stay consistent with `LanguageFilter`,
+    /// covering all Unicode letter scripts (Bengali, Tamil, Khmer, ... included).
     fn has_translatable_content(text: &str) -> bool {
-        text.chars().any(Self::is_translatable_char)
-    }
-
-    /// Check if character is translatable (part of natural language)
-    fn is_translatable_char(c: char) -> bool {
-        if Self::is_unicode_special_char(c) {
-            return false;
-        }
-        Self::is_letter_char(c)
-    }
-
-    /// Check if character is a letter (part of natural language writing systems)
-    fn is_letter_char(c: char) -> bool {
-        let cp = c as u32;
-
-        match cp {
-            // Basic Latin uppercase (A-Z)
-            0x0041..=0x005A => true,
-            // Basic Latin lowercase (a-z)
-            0x0061..=0x007A => true,
-            // Latin Extended (À-ÿ, Ā-ſ, etc.)
-            0x00C0..=0x024F => true,
-            // Greek and Coptic
-            0x0370..=0x03FF => true,
-            // Greek Extended
-            0x1F00..=0x1FFF => true,
-            // Cyrillic
-            0x0400..=0x04FF => true,
-            // Cyrillic Extended
-            0x0500..=0x052F => true,
-            // Hebrew
-            0x0590..=0x05FF => true,
-            // Arabic
-            0x0600..=0x06FF => true,
-            // Arabic Extended
-            0x0750..=0x077F => true,
-            // Devanagari (Hindi, etc.)
-            0x0900..=0x097F => true,
-            // Thai
-            0x0E00..=0x0E7F => true,
-            // Hiragana (Japanese)
-            0x3040..=0x309F => true,
-            // Katakana (Japanese)
-            0x30A0..=0x30FF => true,
-            // Bopomofo
-            0x3100..=0x312F => true,
-            // Hangul Compatibility Jamo
-            0x3130..=0x318F => true,
-            // CJK Unified Ideographs
-            0x4E00..=0x9FFF => true,
-            // CJK Extension A
-            0x3400..=0x4DBF => true,
-            // Hangul Syllables (Korean)
-            0xAC00..=0xD7AF => true,
-            // CJK Extension B and beyond (surrogate pairs handled by Rust)
-            0x20000..=0x2A6DF => true,
-            // CJK Extension C-F
-            0x2A700..=0x2CEAF => true,
-            // CJK Compatibility Ideographs
-            0xF900..=0xFAFF => true,
-            _ => false,
-        }
-    }
-
-    /// Check if character is a Unicode special character (not translatable)
-    fn is_unicode_special_char(c: char) -> bool {
-        let cp = c as u32;
-
-        match cp {
-            // ASCII punctuation and symbols
-            0x0021..=0x002F => true, // ! " # $ % & ' ( ) * + , - . /
-            0x003A..=0x0040 => true, // : ; < = > ? @
-            0x005B..=0x0060 => true, // [ \ ] ^ _ `
-            0x007B..=0x007E => true, // { | } ~
-            // Latin-1 Supplement (symbols and punctuation)
-            0x00A0..=0x00BF => true,
-            // Spacing Modifier Letters
-            0x02B0..=0x02FF => true,
-            // Combining Diacritical Marks
-            0x0300..=0x036F => true,
-            // Currency Symbols
-            0x20A0..=0x20CF => true,
-            // Letterlike Symbols
-            0x2100..=0x214F => true,
-            // Number Forms
-            0x2150..=0x218F => true,
-            // Arrows
-            0x2190..=0x21FF => true,
-            // Mathematical Operators
-            0x2200..=0x22FF => true,
-            // Miscellaneous Technical
-            0x2300..=0x23FF => true,
-            // Control Pictures
-            0x2400..=0x243F => true,
-            // Box Drawing
-            0x2500..=0x257F => true,
-            // Block Elements
-            0x2580..=0x259F => true,
-            // Geometric Shapes
-            0x25A0..=0x25FF => true,
-            // Miscellaneous Symbols
-            0x2600..=0x26FF => true,
-            // Dingbats
-            0x2700..=0x27BF => true,
-            // Miscellaneous Mathematical Symbols
-            0x27C0..=0x27EF => true,
-            // Supplemental Arrows
-            0x27F0..=0x27FF => true,
-            // Supplemental Mathematical Operators
-            0x2A00..=0x2AFF => true,
-            // Miscellaneous Symbols and Arrows
-            0x2B00..=0x2BFF => true,
-            // Supplemental Punctuation
-            0x2E00..=0x2E7F => true,
-            // CJK Symbols and Punctuation
-            0x3000..=0x303F => true,
-            // Halfwidth and Fullwidth Forms
-            0xFF00..=0xFFEF => true,
-            // Emoticons
-            0x1F600..=0x1F64F => true,
-            // Miscellaneous Symbols and Pictographs
-            0x1F300..=0x1F5FF => true,
-            // Transport and Map Symbols
-            0x1F680..=0x1F6FF => true,
-            // Supplemental Symbols and Pictographs
-            0x1F900..=0x1F9FF => true,
-            // Chess Symbols (includes Symbols and Pictographs Extended-A)
-            0x1FA00..=0x1FAFF => true,
-            _ => false,
-        }
+        text.chars().any(char::is_alphabetic)
     }
 
     /// Check if character is punctuation
@@ -442,5 +316,20 @@ mod tests {
         assert!(!filter.should_translate("10"));
         assert!(!filter.should_translate("\"10\""));
         assert!(filter.should_translate("expect(result).toContain(\"10\")"));
+    }
+
+    #[test]
+    fn test_non_whitelisted_scripts_pass_content_filter() {
+        // Scripts missing from the old hardcoded Unicode whitelist
+        // (Bengali, Tamil, Khmer) must pass: content classification uses
+        // char::is_alphabetic, consistent with LanguageFilter.
+        let filter = ContentFilter::new();
+
+        assert!(filter.should_translate("বাংলা ভাষা")); // Bengali
+        assert!(filter.should_translate("தமிழ்")); // Tamil
+        assert!(filter.should_translate("ភាសាខ្មែរ")); // Khmer
+
+        // CJK punctuation-only text is still filtered
+        assert!(!filter.should_translate("，，。！"));
     }
 }

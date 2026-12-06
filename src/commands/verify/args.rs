@@ -42,6 +42,11 @@ pub struct VerifyArgs {
     #[arg(short, long, default_value = "true")]
     pub detailed: bool,
 
+    /// Show all potential matches, including ones filtered out by the real
+    /// translation pipeline (each match is annotated with TRANSLATE yes/no)
+    #[arg(short = 'a', long, default_value = "false")]
+    pub all: bool,
+
     #[arg(short = 'S', long, default_value = "true")]
     pub show_stats: bool,
 
@@ -110,9 +115,13 @@ impl Command for VerifyArgs {
             })?;
 
             let units = parser.parse_file(&file)?;
-            // Filter out units that should_translate=false to match actual translation behavior
-            let units_to_verify: Vec<_> =
-                units.into_iter().filter(|u| u.should_translate).collect();
+            // Default: keep only units that will be translated (matches the
+            // real translation pipeline). With --all, keep every potential
+            // match and let the output annotate each one.
+            let units_to_verify: Vec<_> = units
+                .into_iter()
+                .filter(|u| self.all || u.should_translate)
+                .collect();
             let matches =
                 MatchCollector::collect_from_units(entry.path.clone(), units_to_verify, &content);
             debug!(

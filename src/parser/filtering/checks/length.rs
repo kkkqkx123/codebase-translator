@@ -34,7 +34,7 @@ impl Filter for LengthFilter {
             return false;
         }
 
-        let len = text.len();
+        let len = text.chars().count();
 
         if self.min_length > 0 && len < self.min_length {
             debug!(

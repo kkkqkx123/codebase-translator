@@ -67,6 +67,41 @@ impl QuickDetector {
             .any(is_hangul)
     }
 
+    /// Quick check for diacritic Latin letters (é, ü, ß, ç, ...)
+    ///
+    /// These characters are common in French/German/Spanish/Portuguese etc.
+    /// and rarely appear in pure English text, so their presence indicates
+    /// the text is likely not already in the English target language.
+    pub fn has_diacritic_latin(&self, text: &str) -> bool {
+        text.chars()
+            .filter(|c| !c.is_whitespace())
+            .take(self.sample_size)
+            .any(|c| ('\u{00C0}'..='\u{024F}').contains(&c) && c.is_alphabetic())
+    }
+
+    /// Language-level English detection via whatlang.
+    ///
+    /// Falls back to "treat as English" when the text is too short to judge
+    /// reliably (< 3 letters) or the detection confidence is low: mis-
+    /// translating an English comment (rewriting file content) is worse than
+    /// occasionally skipping a short non-English one.
+    pub fn is_english(&self, text: &str) -> bool {
+        let letters = text.chars().filter(|c| c.is_alphabetic()).count();
+        if letters < 3 {
+            return true;
+        }
+
+        match whatlang::detect(text) {
+            // whatlang confidence scales with text length; short sentences
+            // (a few words) typically score 0.2-0.5, so a 0.5 threshold would
+            // reject almost every short comment. 0.1 keeps usable detections
+            // while ignoring near-random noise below it (e.g. "Hello World"
+            // scores 0.009 and falls back to the conservative behavior).
+            Some(info) if info.confidence() >= 0.1 => info.lang() == whatlang::Lang::Eng,
+            _ => true,
+        }
+    }
+
     /// Quick check for Latin characters
     pub fn is_latin(&self, text: &str) -> bool {
         let sample: String = text

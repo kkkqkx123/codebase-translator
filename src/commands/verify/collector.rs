@@ -13,7 +13,16 @@ pub struct VerifyMatch {
     pub extracted_text: String,
     pub position: Position,
     pub raw_match: Option<String>,
+    /// Whether the real translation pipeline would translate this unit
+    /// (mirrors `TranslationUnit::should_translate`; always true when the
+    /// verify run filters units, exposed for `--all` runs).
+    #[serde(default = "default_true")]
+    pub will_translate: bool,
     pub metadata: HashMap<String, String>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl VerifyMatch {
@@ -34,6 +43,7 @@ impl VerifyMatch {
             extracted_text,
             position,
             raw_match,
+            will_translate: true,
             metadata: HashMap::new(),
         }
     }
@@ -61,7 +71,7 @@ impl MatchCollector {
             let category = Self::extract_category(&unit);
             let raw_match = Self::extract_raw_match(&unit, content);
 
-            let verify_match = VerifyMatch::new(
+            let mut verify_match = VerifyMatch::new(
                 file_path.clone(),
                 pattern_name,
                 pattern_type,
@@ -70,6 +80,7 @@ impl MatchCollector {
                 unit.start_pos,
                 raw_match,
             );
+            verify_match.will_translate = unit.should_translate;
 
             matches.push(verify_match);
         }

@@ -259,7 +259,9 @@ backup_dir = ""
 [extraction]
 comments = true
 doc_strings = true
-string_literals = true
+# 默认关闭：开启后字符串常量（map key、错误码、路径等）也会被翻译，
+# 可能破坏程序行为。确需开启时请配合 include_patterns 白名单使用。
+string_literals = false
 ```
 
 ### 环境变量

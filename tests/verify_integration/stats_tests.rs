@@ -25,6 +25,7 @@ fn create_test_match(
         extracted_text: extracted_text.to_string(),
         position: Position::new(line, col, 0),
         raw_match: None,
+        will_translate: true,
         metadata: Default::default(),
     }
 }

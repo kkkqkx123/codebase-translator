@@ -13,6 +13,7 @@ use tokio::sync::{RwLock, Semaphore};
 use tracing::{debug, error, info, warn};
 
 use crate::core::error::{Result, TranslateError};
+use crate::parser::FormatProtector;
 use crate::reporter::stats::SharedStats;
 use crate::translator::common::{BatchOptions, BatchResult, LimitPolicy, TranslateResponse};
 use crate::translator::{Translator, TranslatorImpl};
@@ -55,6 +56,46 @@ impl TranslatorEntry {
         if count >= 3 {
             self.mark_unhealthy();
         }
+    }
+}
+
+/// Combined format-specifier protection for a single translation request.
+///
+/// Chains printf / Python brace / Rust brace / JS template `${...}` protectors
+/// before the text is sent to any provider (DeepLX and Tencent have no
+/// placeholder handling of their own; LLM providers additionally protect
+/// `${...}`/`{{...}}` internally, which composes safely with the markers
+/// produced here).
+struct FormatGuard {
+    printf: Vec<(usize, String)>,
+    python: Vec<(usize, String)>,
+    rust: Vec<(usize, String)>,
+    template: Vec<(usize, String)>,
+}
+
+impl FormatGuard {
+    fn protect(text: &str) -> (String, Self) {
+        let (after_printf, printf) = FormatProtector::protect_printf_format(text);
+        let (after_python, python) = FormatProtector::protect_python_format(&after_printf);
+        let (after_rust, rust) = FormatProtector::protect_rust_format(&after_python);
+        let (after_template, template) = FormatProtector::protect_template_format(&after_rust);
+        (
+            after_template,
+            Self {
+                printf,
+                python,
+                rust,
+                template,
+            },
+        )
+    }
+
+    /// Restore specifiers in reverse order of protection.
+    fn restore(&self, text: &str) -> String {
+        let restored = FormatProtector::restore_template_format(text, &self.template);
+        let restored = FormatProtector::restore_rust_format(&restored, &self.rust);
+        let restored = FormatProtector::restore_python_format(&restored, &self.python);
+        FormatProtector::restore_printf_format(&restored, &self.printf)
     }
 }
 
@@ -518,20 +559,28 @@ impl BatchTranslator {
             ));
         }
 
+        // Protect printf/Python/Rust/template placeholders before hitting any
+        // provider so placeholders survive machine translation intact.
+        let (protected_text, format_guard) = FormatGuard::protect(text);
+
         // Check if text contains placeholder patterns
         let has_placeholders = Self::contains_placeholder_patterns(text);
 
         for attempt in 0..self.max_retries {
             // Check character limit and split if needed
-            if self.limit_policy.max_char_count > 0 && text.len() > self.limit_policy.max_char_count
+            if self.limit_policy.max_char_count > 0
+                && protected_text.len() > self.limit_policy.max_char_count
             {
-                return Box::pin(self.translate_with_split(
-                    text,
+                let mut response = Box::pin(self.translate_with_split(
+                    &protected_text,
                     source_lang,
                     target_lang,
                     api_calls,
                 ))
-                .await;
+                .await?;
+                response.original_text = text.to_string();
+                response.translated_text = format_guard.restore(&response.translated_text);
+                return Ok(response);
             }
 
             // Select a translator that has not been attempted yet.
@@ -567,7 +616,11 @@ impl BatchTranslator {
 
             match entry
                 .translator
-                .translate(&[text.to_string()], source_lang, target_lang)
+                .translate(
+                    std::slice::from_ref(&protected_text),
+                    source_lang,
+                    target_lang,
+                )
                 .await
             {
                 Ok(translated) => {
@@ -587,9 +640,10 @@ impl BatchTranslator {
                             }
                         }
 
+                        let restored_text = format_guard.restore(translated_text);
                         return Ok(TranslateResponse {
                             original_text: text.to_string(),
-                            translated_text: translated_text.clone(),
+                            translated_text: restored_text,
                             source_lang: source_lang.to_string(),
                             target_lang: target_lang.to_string(),
                             alternatives: Vec::new(),
@@ -795,5 +849,29 @@ mod tests {
         assert!(!BatchTranslator::contains_placeholder_patterns(
             "This is a test"
         ));
+    }
+
+    #[test]
+    fn test_format_guard_protect_and_restore_roundtrip() {
+        let text = "错误: %s, 值: {name}, 调试: {:?}, 变量: ${value}";
+        let (protected, guard) = FormatGuard::protect(text);
+
+        assert!(!protected.contains("%s"));
+        assert!(!protected.contains("{name}"));
+        assert!(!protected.contains("{:?}"));
+        assert!(!protected.contains("${value}"));
+        assert!(!protected.contains("错误: %"));
+
+        let restored = guard.restore(&protected);
+        assert_eq!(restored, text);
+    }
+
+    #[test]
+    fn test_format_guard_noop_without_specifiers() {
+        let text = "Hello world 你好，普通句子。";
+        let (protected, guard) = FormatGuard::protect(text);
+
+        assert_eq!(protected, text);
+        assert_eq!(guard.restore(&protected), text);
     }
 }

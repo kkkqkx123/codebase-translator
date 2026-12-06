@@ -111,7 +111,10 @@ impl ParserFactory {
             extract_comments: project_config.extraction.comments,
             extract_docstrings: project_config.extraction.doc_strings,
             extract_strings: project_config.extraction.string_literals,
-            min_content_length: 2,
+            // Length is counted in characters; keep 1 so single-CJK-character
+            // comments (e.g. "// 中") are still extracted. Pure-ASCII noise is
+            // filtered later by LanguageFilter/ContentFilter.
+            min_content_length: 1,
             max_content_length: 10000,
             trim_content: true,
         };

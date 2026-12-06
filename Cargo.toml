@@ -35,10 +35,14 @@ reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
 
 # 文件系统
 glob = "0.3"
+globset = "0.4"
 
 # 文本处理
 regex = "1.11"
 encoding_rs = "0.8"
+
+# 语言识别（whatlang: 纯 Rust，内置 trigram 模型，无系统依赖）
+whatlang = "0.16"
 
 # 哈希
 sha2 = "0.10"
