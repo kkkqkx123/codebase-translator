@@ -13,7 +13,10 @@ use crate::core::models::{File, PatternType, Position, TranslationUnit};
 use crate::parser::filtering::traits::Filter;
 use crate::parser::regex::custom_pattern_matcher::CustomPatternMatcher;
 use crate::parser::regex::state_machine::StateMachineMatcher;
-use crate::parser::scanner::{ScannerConfig, ScannerLanguageConfig, TextRegionType, TextScanner};
+use crate::parser::scanner::{
+    FormatExtractionConfig, FormatExtractor, ScannerConfig, ScannerLanguageConfig, TextRegionType,
+    TextScanner,
+};
 use crate::parser::{ContentFilter, ParserConfig};
 
 /// Parser coordinator that manages parsing and text extraction.
@@ -36,6 +39,8 @@ pub struct ParserCoordinator {
     filter: Arc<ContentFilter>,
     /// Scanner configuration
     scanner_config: ScannerConfig,
+    /// Switches for the format-aware extractors (Markdown/HTML/XML/Config)
+    format_config: FormatExtractionConfig,
 }
 
 impl ParserCoordinator {
@@ -192,16 +197,21 @@ impl ParserCoordinator {
             }
         }
 
-        // Scanner should extract all text without language filtering
-        // Language filtering will be done by the Filter layer based on source_langs
-        let target_languages: Vec<String> = Vec::new(); // Empty means extract all
-
-        let scanner_config = ScannerConfig::new(target_languages)
+        // The scanner extracts all matching region types without language
+        // filtering; language filtering is the sole responsibility of the
+        // Filter layer based on source_langs / extract_languages.
+        let scanner_config = ScannerConfig::new()
             .with_comments(extraction_config.comments)
             .with_doc_strings(extraction_config.doc_strings)
             .with_strings(extraction_config.string_literals)
             .with_min_length(config.min_content_length)
             .with_max_length(config.max_content_length);
+
+        let format_config = FormatExtractionConfig {
+            markdown_text: extraction_config.markdown_text,
+            html_tag_text: extraction_config.html_tag_text,
+            config_values: extraction_config.config_values,
+        };
 
         Ok(Self {
             custom_pattern_matchers,
@@ -210,6 +220,7 @@ impl ParserCoordinator {
             extension_to_matchers,
             filter: filter.clone(),
             scanner_config,
+            format_config,
         })
     }
 
@@ -219,7 +230,7 @@ impl ParserCoordinator {
             .content_string()
             .map_err(|e| TranslateError::Parse(format!("Failed to decode file content: {}", e)))?;
 
-        let (mut units, content) = self.parse_with_scanner(file, &content)?;
+        let mut units = self.parse_with_scanner(file, &content)?;
 
         let file_ext = file.extension().unwrap_or("").to_lowercase();
 
@@ -379,17 +390,22 @@ impl ParserCoordinator {
     }
 
     /// Parse file with scanner.
-    fn parse_with_scanner(
-        &self,
-        file: &File,
-        content: &str,
-    ) -> Result<(Vec<TranslationUnit>, String)> {
+    fn parse_with_scanner(&self, file: &File, content: &str) -> Result<Vec<TranslationUnit>> {
         let ext = file.extension().unwrap_or("");
+
+        // Format-aware extractors take precedence for document-style formats
+        // (Markdown/HTML/XML/YAML/TOML) where the generic comment/string
+        // delimiters miss the actual content.
+        if let Some(extractor) = FormatExtractor::for_extension(ext, &self.format_config) {
+            let regions = extractor.extract_regions(content);
+            let units = self.regions_to_units(&regions, content, &file.path.display().to_string());
+            return Ok(units);
+        }
 
         if let Some(scanner) = TextScanner::from_extension(ext, self.scanner_config.clone()) {
             let regions = scanner.scan(content);
             let units = self.regions_to_units(&regions, content, &file.path.display().to_string());
-            return Ok((units, content.to_string()));
+            return Ok(units);
         }
 
         Err(TranslateError::Parse(format!(
@@ -427,15 +443,17 @@ impl ParserCoordinator {
                 _ => raw_text.to_string(),
             };
 
-            // Skip code pattern detection for comments (line comments, block comments, doc comments)
-            // Comments often contain code examples that should be translated, not filtered
+            // Skip code pattern detection for comments and format-extracted
+            // free text: both routinely contain code examples that should be
+            // translated, not filtered.
             let is_comment = matches!(
                 region.region_type,
                 TextRegionType::LineComment
                     | TextRegionType::BlockComment
                     | TextRegionType::DocComment
             );
-            let check_code_patterns = !is_comment;
+            let skip_code_patterns = is_comment || region.region_type == TextRegionType::Text;
+            let check_code_patterns = !skip_code_patterns;
 
             // Skip comments that consist purely of code (no natural-language
             // letters), e.g. "// items[0]" or doc comments that are only a
@@ -507,6 +525,7 @@ impl ParserCoordinator {
             TextRegionType::TemplateString => NodeType::StringLiteral,
             TextRegionType::RawString => NodeType::StringLiteral,
             TextRegionType::MultiLineString => NodeType::StringLiteral,
+            TextRegionType::Text => NodeType::StringLiteral,
         }
     }
 

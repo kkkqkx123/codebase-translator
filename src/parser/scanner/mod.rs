@@ -27,7 +27,7 @@
 //! ```ignore
 //! use parser::scanner::{TextScanner, ScannerConfig, ScannerLanguageConfig};
 //!
-//! let config = ScannerConfig::new(vec!["zh".to_string()])
+//! let config = ScannerConfig::new()
 //!     .with_comments(true)
 //!     .with_doc_strings(true);
 //!
@@ -40,12 +40,14 @@
 //! ```
 
 mod character_scanner;
+mod format;
 mod language;
 mod placeholder;
 mod region;
 mod replacer;
 
 pub use character_scanner::{ScannerConfig, TextScanner};
+pub use format::{FormatExtractionConfig, FormatExtractor};
 pub use language::ScannerLanguageConfig;
 pub use placeholder::{FormatProtector, PlaceholderProtector};
 pub use region::{PlaceholderSpan, TextRegion, TextRegionType, TranslatedRegion};

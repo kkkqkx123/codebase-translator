@@ -322,16 +322,29 @@ TENCENT_SECRET_KEY=xxx
 
 ## 支持的语言
 
-### 编程语言
+### 编程语言与提取能力
 
-- Rust
-- Python
-- JavaScript/TypeScript
-- Go
-- Java
-- C/C++
-- C#
-- 更多...
+| 语言 | 扩展名 | 注释 | 文档字符串 | 字符串 | 正文/键值 |
+| --- | --- | :---: | :---: | :---: | :---: |
+| Rust | rs | ✓ | ✓ | ✓ | — |
+| Go | go | ✓ | — | ✓ | — |
+| Java | java | ✓ | ✓ | ✓ | — |
+| C/C++ | c/h/cpp/cc/hpp... | ✓ | ✓ (C++/C#) | ✓ | — |
+| C# | cs | ✓ | ✓ | ✓ | — |
+| Python | py/pyw/pyi | ✓ | ✓ | ✓ | — |
+| JavaScript/TypeScript | js/ts/jsx/tsx/... | ✓ | ✓ | ✓ | — |
+| Kotlin / Swift | kt/kts/swift | ✓ | ✓ | ✓ | — |
+| Ruby / PHP / Lua / Scala | rb/rake/php/lua/scala | ✓ | 部分 | ✓ | — |
+| Shell / PowerShell / Batch | sh/bash/zsh/.../bat | ✓ | — | ✓ | — |
+| SQL | sql | ✓ | — | ✓ | — |
+| HTML/XML/SVG | html/htm/xml/svg | ✓ | — | — | ✓ 标签文本 |
+| Markdown | md/markdown | ✓ | — | — | ✓ 正文 |
+| YAML/TOML/INI | yaml/yml/toml/ini/conf | ✓ | — | ✓ | ✓ 无引号值 |
+
+说明：
+
+- Markdown 正文提取跳过围栏代码块与 front matter；HTML/XML 默认不提取属性值；YAML/TOML 跳过键名、注释行与数字/布尔标量（均可通过 `[extraction]` 开关控制）。
+- 长度过滤（`min_length`/`max_length`）的单位为**字符数**，对中文与英文语义一致。
 
 ### 翻译语言
 
@@ -345,6 +358,8 @@ TENCENT_SECRET_KEY=xxx
 - 意大利语 (IT)
 - 葡萄牙语 (PT)
 - 俄语 (RU)
+
+AUTO 模式会对以上全部目标语言排除"已是目标语言"的文本；拉丁系语言（DE/FR/ES/IT/PT）基于特征词与变音符启发式识别，纯 ASCII 的短片段无法可靠归属（详见配置指南中的已知限制）。
 
 ## 文档
 

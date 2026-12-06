@@ -132,7 +132,38 @@ impl<'a> FileProcessor<'a> {
             "Processing file"
         );
 
+        // Skip oversized files before reading them into memory.
+        let max_file_size = self.project_config.limits.max_file_size;
+        if max_file_size > 0 {
+            let file_size = std::fs::metadata(file_path).map(|m| m.len()).unwrap_or(0);
+            if file_size > max_file_size {
+                info!(
+                    file = %file_path.display(),
+                    file_size = file_size,
+                    max_file_size = max_file_size,
+                    "Skipping file larger than limits.max_file_size"
+                );
+                if let Some(ref reporter) = self.reporter {
+                    reporter.report_skipped(file_path);
+                }
+                return Ok(result);
+            }
+        }
+
         let content = std::fs::read(file_path)?;
+
+        // Skip binary files (magic number / NUL byte sniffing) before
+        // spending memory on encoding detection and scanning.
+        if crate::core::binary::is_likely_binary(&content) {
+            debug!(
+                file = %file_path.display(),
+                "Skipping binary file detected by content sniffing"
+            );
+            if let Some(ref reporter) = self.reporter {
+                reporter.report_skipped(file_path);
+            }
+            return Ok(result);
+        }
 
         let file_hash = calculate_hash(&content);
 

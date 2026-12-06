@@ -29,6 +29,9 @@ pub struct ProjectConfig {
     /// Encoding detection settings
     #[serde(default)]
     pub encoding: EncodingConfig,
+    /// Size limits
+    #[serde(default)]
+    pub limits: LimitsConfig,
     /// Extraction settings
     #[serde(default)]
     pub extraction: ExtractionConfig,
@@ -93,9 +96,15 @@ impl ProjectConfig {
             self.encoding.min_confidence = other.encoding.min_confidence;
         }
         self.encoding.convert_to_utf8 = other.encoding.convert_to_utf8;
+        if other.limits.max_file_size > 0 {
+            self.limits.max_file_size = other.limits.max_file_size;
+        }
         self.extraction.comments = other.extraction.comments;
         self.extraction.doc_strings = other.extraction.doc_strings;
         self.extraction.string_literals = other.extraction.string_literals;
+        self.extraction.markdown_text = other.extraction.markdown_text;
+        self.extraction.html_tag_text = other.extraction.html_tag_text;
+        self.extraction.config_values = other.extraction.config_values;
         if !other.extraction.custom_patterns.is_empty() {
             self.extraction.custom_patterns = other.extraction.custom_patterns;
         }
@@ -155,13 +164,19 @@ impl ProjectConfig {
         }
     }
 
-    /// Get exclude patterns, returning defaults if empty
+    /// Get exclude patterns, always merging in the built-in directory patterns.
+    ///
+    /// User-configured patterns are kept, and the built-in exclusions
+    /// (`.git`, `node_modules`, `target`, ...) are appended when missing, so
+    /// users can never accidentally disable the built-in protection.
     pub fn get_exclude_patterns(&self) -> Vec<String> {
-        if !self.exclude.patterns.is_empty() {
-            self.exclude.patterns.clone()
-        } else {
-            Vec::new()
+        let mut patterns = self.exclude.patterns.clone();
+        for pattern in builtin_exclude_patterns() {
+            if !patterns.contains(&pattern) {
+                patterns.push(pattern);
+            }
         }
+        patterns
     }
 }
 
@@ -280,8 +295,30 @@ fn default_true() -> bool {
     true
 }
 
+/// Directory patterns that are always excluded regardless of user configuration.
+///
+/// These cover build outputs and dependency directories that almost never
+/// contain user-authored comments worth translating. Keeping them built-in
+/// means projects without a `.translator.toml` template or an incomplete
+/// `.gitignore` are still protected.
+fn builtin_exclude_patterns() -> Vec<String> {
+    vec![
+        ".git/**".to_string(),
+        ".hg/**".to_string(),
+        ".svn/**".to_string(),
+        "node_modules/**".to_string(),
+        "target/**".to_string(),
+        "dist/**".to_string(),
+        "build/**".to_string(),
+        "out/**".to_string(),
+        "vendor/**".to_string(),
+    ]
+}
+
 fn default_exclude_patterns() -> Vec<String> {
-    vec![".translator/**".to_string(), ".translator.toml".to_string()]
+    let mut patterns = vec![".translator/**".to_string(), ".translator.toml".to_string()];
+    patterns.extend(builtin_exclude_patterns());
+    patterns
 }
 
 /// Include file patterns configuration
@@ -435,6 +472,30 @@ fn default_min_confidence() -> f64 {
     0.7
 }
 
+/// Size limits configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LimitsConfig {
+    /// Maximum file size in bytes allowed for processing (0 = unlimited).
+    ///
+    /// Files larger than this limit are skipped before being read into
+    /// memory. Defaults to 2 MiB which covers virtually all human-authored
+    /// source files while protecting against accidental huge artifacts.
+    #[serde(default = "default_max_file_size")]
+    pub max_file_size: u64,
+}
+
+fn default_max_file_size() -> u64 {
+    2 * 1024 * 1024
+}
+
+impl Default for LimitsConfig {
+    fn default() -> Self {
+        Self {
+            max_file_size: default_max_file_size(),
+        }
+    }
+}
+
 /// Extraction strategy configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExtractionConfig {
@@ -447,6 +508,15 @@ pub struct ExtractionConfig {
     /// Extract string literals
     #[serde(default)]
     pub string_literals: bool,
+    /// Extract Markdown body text (paragraphs, headings, list items)
+    #[serde(default = "default_true")]
+    pub markdown_text: bool,
+    /// Extract HTML/XML text nodes between tags
+    #[serde(default = "default_true")]
+    pub html_tag_text: bool,
+    /// Extract unquoted YAML/TOML/INI values
+    #[serde(default = "default_true")]
+    pub config_values: bool,
     /// Custom regex patterns (simple regex-based extraction)
     #[serde(default)]
     pub custom_patterns: Vec<CustomRegexPattern>,
@@ -461,6 +531,9 @@ impl Default for ExtractionConfig {
             comments: true,
             doc_strings: true,
             string_literals: false,
+            markdown_text: true,
+            html_tag_text: true,
+            config_values: true,
             custom_patterns: Vec::new(),
             state_machine_patterns: Vec::new(),
         }
@@ -769,6 +842,7 @@ mod tests {
             cache: CacheConfig::default(),
             writer: WriterConfig::default(),
             encoding: EncodingConfig::default(),
+            limits: LimitsConfig::default(),
             extraction: ExtractionConfig::default(),
             logging: None,
         };
@@ -861,6 +935,12 @@ mod tests {
 
         let mut config = ProjectConfig::default();
         config.exclude.patterns = vec!["vendor/**".to_string()];
-        assert_eq!(config.get_exclude_patterns(), vec!["vendor/**"]);
+        let patterns = config.get_exclude_patterns();
+        // User patterns are preserved and built-in exclusions are merged in.
+        assert!(patterns.contains(&"vendor/**".to_string()));
+        assert!(patterns.contains(&".git/**".to_string()));
+        assert!(patterns.contains(&"node_modules/**".to_string()));
+        // Built-in patterns are appended exactly once (deduplicated).
+        assert_eq!(patterns.iter().filter(|p| *p == "vendor/**").count(), 1);
     }
 }

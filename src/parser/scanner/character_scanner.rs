@@ -2,12 +2,19 @@
 //!
 //! Uses character-by-character scanning to identify comments, strings,
 //! and other text regions without relying on AST parsing.
+//!
+//! The scanner performs no language filtering: every matched region that
+//! passes the type/length gates is emitted, and the Filter layer decides
+//! language suitability afterwards.
 
-use crate::parser::filtering::checks::language::QuickDetector;
 use crate::parser::scanner::language::ScannerLanguageConfig;
 use crate::parser::scanner::region::{PlaceholderSpan, TextRegion, TextRegionType};
 
 /// Scanner configuration
+///
+/// The scanner extracts region types without any language filtering.
+/// Language filtering is the sole responsibility of the Filter layer
+/// (based on `translate.source_langs` / `filter.extract_languages`).
 #[derive(Debug, Clone)]
 pub struct ScannerConfig {
     /// Extract comments
@@ -16,8 +23,6 @@ pub struct ScannerConfig {
     pub extract_doc_strings: bool,
     /// Extract strings (includes regular strings and template strings)
     pub extract_strings: bool,
-    /// Target languages for detection
-    pub target_languages: Vec<String>,
     /// Minimum content length
     pub min_length: usize,
     /// Maximum content length
@@ -30,7 +35,6 @@ impl Default for ScannerConfig {
             extract_comments: true,
             extract_doc_strings: true,
             extract_strings: false,
-            target_languages: Vec::new(),
             min_length: 1,
             max_length: 10000,
         }
@@ -38,11 +42,8 @@ impl Default for ScannerConfig {
 }
 
 impl ScannerConfig {
-    pub fn new(target_languages: Vec<String>) -> Self {
-        Self {
-            target_languages,
-            ..Default::default()
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     pub fn with_comments(mut self, extract: bool) -> Self {
@@ -80,6 +81,10 @@ impl ScannerConfig {
             | TextRegionType::TemplateString
             | TextRegionType::RawString
             | TextRegionType::MultiLineString => self.extract_strings,
+            // Free-text regions only come from format-aware extractors,
+            // which have their own extraction switches. The generic scanner
+            // never produces them.
+            TextRegionType::Text => false,
         }
     }
 }
@@ -88,8 +93,6 @@ impl ScannerConfig {
 pub struct TextScanner {
     /// Language configuration
     language: ScannerLanguageConfig,
-    /// Target language detector
-    detector: QuickDetector,
     /// Scanner configuration
     config: ScannerConfig,
 }
@@ -97,11 +100,7 @@ pub struct TextScanner {
 impl TextScanner {
     /// Create a new scanner with language config
     pub fn new(language: ScannerLanguageConfig, config: ScannerConfig) -> Self {
-        Self {
-            language,
-            detector: QuickDetector::new(),
-            config,
-        }
+        Self { language, config }
     }
 
     /// Create a scanner from file extension
@@ -562,109 +561,7 @@ impl TextScanner {
         // Length thresholds are measured in characters (not bytes) so CJK text
         // is not truncated earlier than Latin text, and to match translation
         // APIs whose limits are defined in characters.
-        let content_len = text.chars().count();
-        if content_len < self.config.min_length || content_len > self.config.max_length {
-            return false;
-        }
-
-        self.contains_target_language(text)
-    }
-
-    /// Check if text contains target language characters
-    /// In AUTO mode (empty target_languages), extract all text
-    /// Otherwise, check if text contains any of the target language characters
-    fn contains_target_language(&self, text: &str) -> bool {
-        // If no target languages specified, extract everything
-        // Language filtering will be done by the Filter layer
-        if self.config.target_languages.is_empty() {
-            return true;
-        }
-
-        // For short text, check all characters
-        if text.chars().count() <= 256 {
-            return self.check_text_sample(text);
-        }
-
-        // For long text, use multi-point sampling:
-        // - Check beginning (first 128 chars)
-        // - Check middle (middle 128 chars)
-        // - Check end (last 128 chars)
-        // This ensures we don't miss target languages that appear later in the text
-        let chars: Vec<char> = text.chars().collect();
-        let len = chars.len();
-
-        // Sample beginning
-        let beginning: String = chars.iter().take(128).collect();
-        if self.check_text_sample(&beginning) {
-            return true;
-        }
-
-        // Sample middle
-        if len > 256 {
-            let mid_start = (len - 256) / 2;
-            let middle: String = chars.iter().skip(mid_start).take(128).collect();
-            if self.check_text_sample(&middle) {
-                return true;
-            }
-        }
-
-        // Sample end
-        if len > 128 {
-            let end: String = chars.iter().skip(len - 128).take(128).collect();
-            if self.check_text_sample(&end) {
-                return true;
-            }
-        }
-
-        false
-    }
-
-    /// Check a text sample for target languages
-    fn check_text_sample(&self, text: &str) -> bool {
-        for lang in &self.config.target_languages {
-            let lang_upper = lang.to_uppercase();
-            match lang_upper.as_str() {
-                "ZH" | "ZH-CN" | "ZH-TW" | "HANS" | "HANT" | "CHINESE" => {
-                    if self.detector.has_chinese(text) {
-                        return true;
-                    }
-                }
-                "JA" | "JAPANESE" => {
-                    if self.detector.has_japanese(text) {
-                        return true;
-                    }
-                }
-                "KO" | "KOREAN" => {
-                    if self.detector.has_korean(text) {
-                        return true;
-                    }
-                }
-                "AR" | "ARABIC" => {
-                    if self.detector.has_arabic(text) {
-                        return true;
-                    }
-                }
-                "RU" | "RUSSIAN" => {
-                    if self.detector.has_cyrillic(text) {
-                        return true;
-                    }
-                }
-                "EL" | "GREEK" => {
-                    if self.detector.has_greek(text) {
-                        return true;
-                    }
-                }
-                "HE" | "HEBREW" => {
-                    if self.detector.has_hebrew(text) {
-                        return true;
-                    }
-                }
-                _ => {
-                    return true;
-                }
-            }
-        }
-        false
+        (self.config.min_length..=self.config.max_length).contains(&text.chars().count())
     }
 
     /// Get the language configuration
@@ -683,7 +580,7 @@ mod tests {
     use super::*;
 
     fn create_test_scanner(lang: &str) -> TextScanner {
-        let config = ScannerConfig::new(vec!["zh".to_string()])
+        let config = ScannerConfig::new()
             .with_comments(true)
             .with_doc_strings(true);
         TextScanner::from_extension(lang, config).expect("Failed to create scanner")
@@ -723,7 +620,7 @@ mod tests {
 
     #[test]
     fn test_scan_template_string() {
-        let config = ScannerConfig::new(vec!["zh".to_string()])
+        let config = ScannerConfig::new()
             .with_comments(true)
             .with_doc_strings(true)
             .with_strings(true); // Template strings are now part of strings
@@ -738,7 +635,7 @@ mod tests {
 
     #[test]
     fn test_scan_template_string_placeholder_positions() {
-        let config = ScannerConfig::new(vec![]).with_strings(true);
+        let config = ScannerConfig::new().with_strings(true);
         let scanner = TextScanner::from_extension("js", config).expect("Failed to create scanner");
 
         // Test case 1: `${value}`
@@ -798,7 +695,7 @@ mod tests {
 
     #[test]
     fn test_scan_quoted_string() {
-        let config = ScannerConfig::new(vec!["zh".to_string()]).with_strings(true);
+        let config = ScannerConfig::new().with_strings(true);
         let scanner = TextScanner::from_extension("js", config).expect("Failed to create scanner");
         let content = r#"const msg = "你好世界";"#;
         let regions = scanner.scan(content);
@@ -809,7 +706,7 @@ mod tests {
 
     #[test]
     fn test_scan_python_multiline() {
-        let config = ScannerConfig::new(vec!["zh".to_string()])
+        let config = ScannerConfig::new()
             .with_comments(true)
             .with_doc_strings(true)
             .with_strings(true);
@@ -822,18 +719,25 @@ mod tests {
     }
 
     #[test]
-    fn test_skip_english_only() {
+    fn test_scan_without_language_filtering() {
+        // The scanner emits every matching region regardless of language;
+        // language suitability is decided later by the Filter layer.
         let scanner = create_test_scanner("js");
         let content = r#"// This is English comment
 const msg = "Hello World";"#;
         let regions = scanner.scan(content);
 
-        assert_eq!(regions.len(), 0);
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].region_type, TextRegionType::LineComment);
+        assert_eq!(
+            regions[0].extract_content(content).expect("content range"),
+            "This is English comment"
+        );
     }
 
     #[test]
     fn test_nested_template_string() {
-        let config = ScannerConfig::new(vec!["zh".to_string()])
+        let config = ScannerConfig::new()
             .with_comments(true)
             .with_doc_strings(true)
             .with_strings(true); // Template strings are now part of strings
@@ -849,7 +753,7 @@ const msg = "Hello World";"#;
     fn test_scan_length_counts_chars_not_bytes() {
         // Length limits are measured in characters, not bytes: a 9-char CJK
         // comment (27 bytes) passes a max_length of 10.
-        let config = ScannerConfig::new(vec!["zh".to_string()])
+        let config = ScannerConfig::new()
             .with_comments(true)
             .with_min_length(1)
             .with_max_length(10);

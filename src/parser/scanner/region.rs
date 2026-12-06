@@ -23,6 +23,10 @@ pub enum TextRegionType {
     RawString,
     /// Multi-line string """...""", '''...'''
     MultiLineString,
+    /// Free text block produced by a format-aware extractor
+    /// (Markdown body text, HTML/XML tag text, YAML/TOML values).
+    /// Carries no delimiters, so no marker cleaning is applied.
+    Text,
 }
 
 impl TextRegionType {
@@ -36,6 +40,7 @@ impl TextRegionType {
             Self::TemplateString => "template_string",
             Self::RawString => "raw_string",
             Self::MultiLineString => "multiline_string",
+            Self::Text => "text",
         }
     }
 

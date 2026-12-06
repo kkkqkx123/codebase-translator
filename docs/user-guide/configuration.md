@@ -106,10 +106,16 @@ exclude_patterns = [
     'https?://[^\s]+',
     '[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}',
 ]
+# 长度单位为字符数（不是字节数）
 min_length = 2
 max_length = 1000
 allow_placeholders = true
 detect_code_patterns = true
+
+# 大小限制配置
+[limits]
+# 单个文件最大处理体积（字节），超过则跳过；0 表示不限制
+max_file_size = 2097152
 
 # 缓存配置
 [cache]
@@ -131,6 +137,12 @@ preserve_formatting = true
 comments = true
 doc_strings = true
 string_literals = true
+# Markdown 正文提取（段落/标题/列表项）
+markdown_text = true
+# HTML/XML 标签间文本节点提取（属性值默认不提取）
+html_tag_text = true
+# YAML/TOML/INI 无引号值提取
+config_values = true
 
 # 自定义提取模式
 [[extraction.custom_patterns]]
@@ -206,16 +218,32 @@ convert_to_utf8 = true
 - `respect_gitignore`: 是否遵循 .gitignore 文件
 - `gitignore_patterns`: 额外的 gitignore 风格模式
 
+内置排除目录（`.git/**`、`.hg/**`、`.svn/**`、`node_modules/**`、`target/**`、`dist/**`、`build/**`、`out/**`、`vendor/**`）始终生效，并与用户配置合并（不会因为用户设置了 `patterns` 而失效）。
+
 ### 文本过滤配置
 
-- `extract_languages`: 语言专用提取模式，提取包含指定语言字符的文本
+- `extract_languages`: 语言专用提取模式，提取包含指定语言字符的文本（旁路模式：绕过关键词/正则/内容过滤，仅保留 URL/占位符保护）
 - `exclude_keywords`: 排除关键词列表
 - `exclude_patterns`: 排除正则表达式列表
 - `include_patterns`: 包含正则表达式列表（优先级高于排除）
-- `min_length`: 最小文本长度
-- `max_length`: 最大文本长度
+- `min_length`: 最小文本长度（**字符数**，不是字节数；10 个汉字长度为 10）
+- `max_length`: 最大文本长度（字符数）
 - `allow_placeholders`: 是否允许包含占位符的文本
 - `detect_code_patterns`: 是否检测并过滤代码模式
+
+噪音治理配方（AUTO 模式 + `string_literals = true` 时短拉丁串可能被误提取）：
+
+```toml
+[filter]
+exclude_patterns = [
+    # 错误码/状态码
+    '^[A-Z][A-Z0-9_]{2,}$',
+    # MIME 类型
+    '^\w+/[\w.+-]+$',
+    # 日志级别
+    '^(DEBUG|INFO|WARN|ERROR|TRACE)$',
+]
+```
 
 ### 缓存配置
 
@@ -237,6 +265,9 @@ convert_to_utf8 = true
 - `comments`: 是否提取注释
 - `doc_strings`: 是否提取文档字符串
 - `string_literals`: 是否提取字符串字面量
+- `markdown_text`: 是否提取 Markdown 正文（段落/标题/列表项，跳过围栏代码块与 front matter）
+- `html_tag_text`: 是否提取 HTML/XML 标签间文本节点（属性值默认不提取）
+- `config_values`: 是否提取 YAML/TOML/INI 无引号值（跳过注释行、键名、数字与布尔标量）
 
 ### 自定义提取模式
 
@@ -251,6 +282,12 @@ convert_to_utf8 = true
 - `detect_encodings`: 要检测的编码列表
 - `min_confidence`: 最小置信度阈值 (0-1)
 - `convert_to_utf8`: 是否自动转换为 UTF-8
+
+### 大小限制配置
+
+- `max_file_size`: 单个文件的最大处理体积（字节），默认 2 MiB；超过该值的文件在读入内存前被跳过并计入 skipped 统计，`0` 表示不限制
+
+二进制文件（PNG/JPEG/PDF/ZIP/ELF 等）通过内容特征（magic number / NUL 字节）自动识别并跳过，无需配置。
 
 ## 环境变量
 

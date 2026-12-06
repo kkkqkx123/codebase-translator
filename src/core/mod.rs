@@ -1,5 +1,6 @@
 //! Core domain models, error types, and shared utilities
 
+pub mod binary;
 pub mod error;
 pub mod models;
 pub mod reader;

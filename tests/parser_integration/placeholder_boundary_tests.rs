@@ -12,7 +12,7 @@ use codebase_translate::parser::scanner::{
 #[test]
 fn test_scanner_extracts_complete_placeholder() {
     let content = "`Hello ${name}!`";
-    let config = ScannerConfig::new(vec![]).with_strings(true);
+    let config = ScannerConfig::new().with_strings(true);
     let language = ScannerLanguageConfig::from_extension("js").unwrap();
     let scanner = TextScanner::new(language, config);
 
@@ -42,7 +42,7 @@ fn test_scanner_extracts_complete_placeholder() {
 #[test]
 fn test_scanner_extracts_multiple_placeholders() {
     let content = "`${first} and ${second}`";
-    let config = ScannerConfig::new(vec![]).with_strings(true);
+    let config = ScannerConfig::new().with_strings(true);
     let language = ScannerLanguageConfig::from_extension("js").unwrap();
     let scanner = TextScanner::new(language, config);
 
@@ -69,7 +69,7 @@ fn test_scanner_extracts_multiple_placeholders() {
 #[test]
 fn test_scanner_placeholder_positions() {
     let content = "`Hello ${name}!`";
-    let config = ScannerConfig::new(vec![]).with_strings(true);
+    let config = ScannerConfig::new().with_strings(true);
     let language = ScannerLanguageConfig::from_extension("js").unwrap();
     let scanner = TextScanner::new(language, config);
 
@@ -95,7 +95,7 @@ fn test_scanner_placeholder_positions() {
 #[test]
 fn test_protection_replaces_complete_placeholder() {
     let content = "`String ${value} here`";
-    let config = ScannerConfig::new(vec![]).with_strings(true);
+    let config = ScannerConfig::new().with_strings(true);
     let language = ScannerLanguageConfig::from_extension("js").unwrap();
     let scanner = TextScanner::new(language, config);
 
@@ -122,7 +122,7 @@ fn test_protection_replaces_complete_placeholder() {
 #[test]
 fn test_restoration_preserves_boundaries() {
     let content = "`String ${value} here`";
-    let config = ScannerConfig::new(vec![]).with_strings(true);
+    let config = ScannerConfig::new().with_strings(true);
     let language = ScannerLanguageConfig::from_extension("js").unwrap();
     let scanner = TextScanner::new(language, config);
 
@@ -156,7 +156,7 @@ fn test_restoration_preserves_boundaries() {
 #[test]
 fn test_end_to_end_placeholder_protection() {
     let content = "`Error: ${error}, code: ${code}`";
-    let config = ScannerConfig::new(vec![]).with_strings(true);
+    let config = ScannerConfig::new().with_strings(true);
     let language = ScannerLanguageConfig::from_extension("js").unwrap();
     let scanner = TextScanner::new(language, config);
 
@@ -190,7 +190,7 @@ fn test_end_to_end_placeholder_protection() {
 #[test]
 fn test_nested_braces_in_placeholder() {
     let content = "`Value: ${obj.property}`";
-    let config = ScannerConfig::new(vec![]).with_strings(true);
+    let config = ScannerConfig::new().with_strings(true);
     let language = ScannerLanguageConfig::from_extension("js").unwrap();
     let scanner = TextScanner::new(language, config);
 
@@ -208,7 +208,7 @@ fn test_nested_braces_in_placeholder() {
 #[test]
 fn test_placeholder_with_expression() {
     let content = "`Sum: ${a + b}`";
-    let config = ScannerConfig::new(vec![]).with_strings(true);
+    let config = ScannerConfig::new().with_strings(true);
     let language = ScannerLanguageConfig::from_extension("js").unwrap();
     let scanner = TextScanner::new(language, config);
 
@@ -226,7 +226,7 @@ fn test_placeholder_with_expression() {
 #[test]
 fn test_protection_with_complex_expression() {
     let content = "`Result: ${items.filter(x => x > 0).length}`";
-    let config = ScannerConfig::new(vec![]).with_strings(true);
+    let config = ScannerConfig::new().with_strings(true);
     let language = ScannerLanguageConfig::from_extension("js").unwrap();
     let scanner = TextScanner::new(language, config);
 
@@ -255,7 +255,7 @@ fn test_protection_with_complex_expression() {
 #[test]
 fn test_multiple_placeholders_same_line() {
     let content = "`${x} + ${y} = ${result}`";
-    let config = ScannerConfig::new(vec![]).with_strings(true);
+    let config = ScannerConfig::new().with_strings(true);
     let language = ScannerLanguageConfig::from_extension("js").unwrap();
     let scanner = TextScanner::new(language, config);
 

@@ -118,4 +118,33 @@ mod tests {
         assert!(filter.should_translate("a"));
         assert!(filter.should_translate("this is a very long text that exceeds normal limits"));
     }
+
+    #[test]
+    fn test_length_counts_characters_not_bytes() {
+        let config = FilterConfig {
+            max_length: 10,
+            ..Default::default()
+        };
+        let filter = LengthFilter::new(&config);
+
+        // 10 CJK characters are 30 bytes in UTF-8 but only 10 characters, so
+        // they must pass a max_length = 10 (characters) limit.
+        let ten_cjk = "一二三四五六七八九十";
+        assert_eq!(ten_cjk.len(), 30);
+        assert!(filter.should_translate(ten_cjk));
+
+        // 11 CJK characters exceed the limit.
+        let eleven_cjk = "一二三四五六七八九十一";
+        assert!(!filter.should_translate(eleven_cjk));
+
+        let min_config = FilterConfig {
+            min_length: 5,
+            ..Default::default()
+        };
+        let min_filter = LengthFilter::new(&min_config);
+        // 4 CJK characters = 12 bytes; byte-based logic would let them pass,
+        // character-based logic must reject them.
+        assert!(!min_filter.should_translate("中文注释"));
+        assert!(min_filter.should_translate("中文注释补"));
+    }
 }

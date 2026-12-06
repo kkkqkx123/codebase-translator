@@ -10,9 +10,3 @@ target_lang = "en"
 comments = true
 doc_strings = true
 string_literals = true
-
-[[providers]]
-name = "deeplx"
-type = "deeplx"
-api_url = "http://localhost:1188/translate"
-rate_limit = 10

@@ -236,7 +236,10 @@ impl ScannerLanguageConfig {
     pub fn shell() -> Self {
         Self {
             line_comment_prefixes: vec!["#"],
-            block_comment_delimiters: vec![("<#", "#>")],
+            // Real shell scripts have no block comment syntax; the previous
+            // `("<#", "#>")` pair was a leftover from the PowerShell config
+            // and could never appear as a comment in sh/bash/zsh/fish.
+            block_comment_delimiters: vec![],
             doc_comment_prefixes: vec![],
             string_quotes: vec!['"', '\''],
             template_quote: None,
