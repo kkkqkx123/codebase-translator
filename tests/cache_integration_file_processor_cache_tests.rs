@@ -5,6 +5,9 @@
 //! This test file addresses the bug where FileProcessor was passing an empty
 //! string as project_fingerprint, causing cache hits to always fail.
 
+#[path = "cache_integration_test_utils.rs"]
+mod test_utils;
+
 use codebase_translate::{
     cache::CacheFactory,
     config::{global::GlobalConfig, project::ProjectConfig},
@@ -379,7 +382,7 @@ fn test_empty_fingerprint_causes_cache_miss() {
     let correct_fingerprint = cache.project_fingerprint().to_string();
 
     // Create a cache entry with EMPTY fingerprint (simulating the bug)
-    use crate::cache_integration::test_utils::{hash_utils, TEST_CONFIG_HASH};
+    use test_utils::{hash_utils, TEST_CONFIG_HASH};
     use codebase_translate::core::models::CacheEntry;
 
     let file_hash = hash_utils::generate_test_hash("test_file");

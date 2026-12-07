@@ -3,7 +3,9 @@
 use codebase_translate::core::models::{NodeType, Position, TranslationUnit};
 use codebase_translate::writer::apply_translations;
 
-use super::common::*;
+#[path = "writer_integration_common.rs"]
+mod common;
+use common::*;
 
 #[test]
 fn test_translation_applier_simple_replacement() {

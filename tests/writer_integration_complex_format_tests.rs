@@ -2,7 +2,9 @@
 
 use codebase_translate::writer::{FileWriter, WriterConfig};
 
-use super::common::*;
+#[path = "writer_integration_common.rs"]
+mod common;
+use common::*;
 
 #[tokio::test]
 async fn test_complex_nested_block_comment() {

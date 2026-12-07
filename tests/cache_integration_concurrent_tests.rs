@@ -2,7 +2,9 @@
 //!
 //! Tests BinaryCache behavior under concurrent access scenarios.
 
-use crate::cache_integration::test_utils::{hash_utils, TEST_CONFIG_HASH};
+#[path = "cache_integration_test_utils.rs"]
+mod test_utils;
+use test_utils::{hash_utils, TEST_CONFIG_HASH};
 use codebase_translate::cache::binary::BinaryCache;
 use codebase_translate::core::models::{CacheConfig, CacheEntry, CacheMode};
 use std::sync::Arc;
