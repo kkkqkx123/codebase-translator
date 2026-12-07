@@ -19,6 +19,7 @@
 //!   (gated by `extraction.config_values`; plain `.txt` files keep the
 //!   generic scanner behaviour)
 
+pub mod doc_format;
 pub mod keyvalue;
 pub mod markdown;
 pub mod markup;
@@ -37,6 +38,8 @@ pub struct FormatExtractionConfig {
     pub html_tag_text: bool,
     /// Extract unquoted YAML/TOML/INI values.
     pub config_values: bool,
+    /// Extract reStructuredText / AsciiDoc body and subtitle text.
+    pub doc_format_text: bool,
 }
 
 impl Default for FormatExtractionConfig {
@@ -45,6 +48,7 @@ impl Default for FormatExtractionConfig {
             markdown_text: true,
             html_tag_text: true,
             config_values: true,
+            doc_format_text: true,
         }
     }
 }
@@ -61,6 +65,8 @@ pub enum FormatExtractor {
     Markup,
     /// YAML/TOML/INI value extractor
     KeyValue,
+    /// reStructuredText / AsciiDoc / subtitle extractor
+    DocFormat(doc_format::DocFormatKind),
 }
 
 impl FormatExtractor {
@@ -76,6 +82,9 @@ impl FormatExtractor {
             "yaml" | "yml" | "toml" | "ini" | "conf" if config.config_values => {
                 Some(Self::KeyValue)
             }
+            "rst" | "adoc" | "asciidoc" | "srt" | "vtt" if config.doc_format_text => {
+                doc_format::DocFormatKind::from_extension(ext.as_str()).map(Self::DocFormat)
+            }
             _ => None,
         }
     }
@@ -86,6 +95,9 @@ impl FormatExtractor {
             Self::Markdown => markdown::MarkdownExtractor::extract_regions(content),
             Self::Markup => markup::MarkupExtractor::extract_regions(content),
             Self::KeyValue => keyvalue::KeyValueExtractor::extract_regions(content),
+            Self::DocFormat(kind) => {
+                doc_format::DocFormatExtractor::extract_regions(*kind, content)
+            }
         }
     }
 }
@@ -135,6 +147,14 @@ mod tests {
             FormatExtractor::for_extension("toml", &config),
             Some(FormatExtractor::KeyValue)
         );
+        assert_eq!(
+            FormatExtractor::for_extension("rst", &config),
+            Some(FormatExtractor::DocFormat(doc_format::DocFormatKind::Rst))
+        );
+        assert_eq!(
+            FormatExtractor::for_extension("srt", &config),
+            Some(FormatExtractor::DocFormat(doc_format::DocFormatKind::Srt))
+        );
 
         // Plain text keeps the generic scanner.
         assert_eq!(FormatExtractor::for_extension("txt", &config), None);
@@ -147,10 +167,12 @@ mod tests {
             markdown_text: false,
             html_tag_text: false,
             config_values: false,
+            doc_format_text: false,
         };
         assert_eq!(FormatExtractor::for_extension("md", &off), None);
         assert_eq!(FormatExtractor::for_extension("html", &off), None);
         assert_eq!(FormatExtractor::for_extension("yaml", &off), None);
+        assert_eq!(FormatExtractor::for_extension("rst", &off), None);
     }
 
     #[test]

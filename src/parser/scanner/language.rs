@@ -320,6 +320,34 @@ impl ScannerLanguageConfig {
         }
     }
 
+    pub fn json() -> Self {
+        Self {
+            line_comment_prefixes: vec!["//"],
+            block_comment_delimiters: vec![("/*", "*/")],
+            doc_comment_prefixes: vec![],
+            string_quotes: vec!['"'],
+            template_quote: None,
+            raw_string_prefixes: vec![],
+            multiline_delimiters: vec![],
+            name: "json",
+            extensions: vec!["json", "jsonc", "json5"],
+        }
+    }
+
+    pub fn properties() -> Self {
+        Self {
+            line_comment_prefixes: vec!["#", "!"],
+            block_comment_delimiters: vec![],
+            doc_comment_prefixes: vec![],
+            string_quotes: vec!['"', '\''],
+            template_quote: None,
+            raw_string_prefixes: vec![],
+            multiline_delimiters: vec![],
+            name: "properties",
+            extensions: vec!["properties"],
+        }
+    }
+
     pub fn config() -> Self {
         Self {
             line_comment_prefixes: vec!["#", ";"],
@@ -328,9 +356,9 @@ impl ScannerLanguageConfig {
             string_quotes: vec!['"', '\''],
             template_quote: None,
             raw_string_prefixes: vec![],
-            multiline_delimiters: vec![],
+            multiline_delimiters: vec!["\"\"\"", "'''"],
             name: "config",
-            extensions: vec!["yaml", "yml", "toml", "ini", "conf", "txt"],
+            extensions: vec!["yaml", "yml", "toml", "ini", "conf", "txt", "po", "pot"],
         }
     }
 
@@ -358,8 +386,35 @@ impl ScannerLanguageConfig {
             Self::sql(),
             Self::html(),
             Self::markdown(),
+            Self::json(),
+            Self::properties(),
             Self::config(),
         ]
+    }
+
+    /// Create a language configuration from a well-known filename when the
+    /// file has no meaningful extension (e.g. `Makefile`, `Dockerfile`, `.env`).
+    pub fn from_filename(path: &str) -> Option<Self> {
+        let name = path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(path)
+            .to_ascii_lowercase();
+
+        if name == "makefile" || name == "gnumakefile" || name.starts_with("makefile.") {
+            return Some(Self::shell());
+        }
+        if name == "dockerfile"
+            || name == "containerfile"
+            || name.starts_with("dockerfile.")
+            || name.starts_with("containerfile.")
+        {
+            return Some(Self::shell());
+        }
+        if name == ".env" || name.starts_with(".env.") {
+            return Some(Self::properties());
+        }
+        None
     }
 
     pub fn from_extension(ext: &str) -> Option<Self> {
@@ -460,6 +515,41 @@ mod tests {
         assert!(config.line_comment_prefixes.contains(&"#"));
         assert!(config.supports("config.yaml"));
         assert!(config.supports("settings.toml"));
+    }
+
+    #[test]
+    fn test_json_config() {
+        let config = ScannerLanguageConfig::json();
+        assert_eq!(config.name, "json");
+        assert!(config.supports("data.json"));
+        assert!(config.supports("tsconfig.jsonc"));
+        assert!(config.supports("settings.json5"));
+    }
+
+    #[test]
+    fn test_properties_config() {
+        let config = ScannerLanguageConfig::properties();
+        assert_eq!(config.name, "properties");
+        assert!(config.line_comment_prefixes.contains(&"!"));
+        assert!(config.supports("messages.properties"));
+    }
+
+    #[test]
+    fn test_config_multiline_and_localization() {
+        let config = ScannerLanguageConfig::config();
+        assert!(config.multiline_delimiters.contains(&"\"\"\""));
+        assert!(config.multiline_delimiters.contains(&"'''"));
+        assert!(config.supports("messages.po"));
+        assert!(config.supports("messages.pot"));
+    }
+
+    #[test]
+    fn test_from_filename() {
+        assert!(ScannerLanguageConfig::from_filename("Makefile").is_some());
+        assert!(ScannerLanguageConfig::from_filename("Dockerfile").is_some());
+        assert!(ScannerLanguageConfig::from_filename(".env").is_some());
+        assert!(ScannerLanguageConfig::from_filename("src/Makefile").is_some());
+        assert!(ScannerLanguageConfig::from_filename("main.rs").is_none());
     }
 
     #[test]

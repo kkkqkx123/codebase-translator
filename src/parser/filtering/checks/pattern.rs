@@ -74,9 +74,10 @@ impl PatternFilter {
             Self::compile_patterns(&config.code_patterns)?
         };
 
-        let url_pattern_regex =
-            Regex::new(r"https?://[^\s]+|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
-                .expect("Invalid URL pattern regex");
+        let url_pattern_regex = Regex::new(
+            r"(?:https?|ftp|wss?)://[^\s]+|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|mailto:[^\s]+|\[[^\]]*\]\((?:(?:https?|ftp|mailto):[^)\s]+)\)",
+        )
+        .expect("Invalid URL pattern regex");
 
         Ok(Self {
             exclude_keywords_regex,
@@ -97,10 +98,17 @@ impl PatternFilter {
 
     fn default_placeholder_patterns() -> Vec<Regex> {
         vec![
-            Regex::new(r"%[sdvf]").expect("Invalid placeholder regex"),
+            // printf / Go fmt: %s, %d, %02d, %-5s, %+v, %#x, %.2f, and %% escape
+            Regex::new(r"%[-+0#]*\d*(?:\.\d+)?[sdvftqxXobceEfgGSD]|%%")
+                .expect("Invalid placeholder regex"),
             Regex::new(r"\$\d{1,2}\b").expect("Invalid placeholder regex"),
             Regex::new(r"\$\{[^}]*\}").expect("Invalid placeholder regex"),
             Regex::new(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}").expect("Invalid placeholder regex"),
+            // C# / .NET composite format: {0}, {0,-10}, {0:N2}
+            Regex::new(r"\{\d+(?:[,:][^}]*)?\}").expect("Invalid placeholder regex"),
+            // Python old-style mapping: %(name)s
+            Regex::new(r"%\([A-Za-z_][A-Za-z0-9_]*\)[sd]")
+                .expect("Invalid placeholder regex"),
         ]
     }
 
@@ -366,6 +374,37 @@ mod tests {
         assert!(!filter.should_translate("Arg $1 and $2"));
         assert!(!filter.should_translate("Template: ${variable}"));
         assert!(!filter.should_translate("Format: {name}"));
+    }
+
+    #[test]
+    fn test_extended_placeholders() {
+        let config = FilterConfig {
+            allow_placeholders: false,
+            ..Default::default()
+        };
+        let filter = PatternFilter::new(&config).expect("filter");
+
+        assert!(!filter.should_translate("Go verb %v and %q"));
+        assert!(!filter.should_translate("Width %02d and flag %-5s"));
+        assert!(!filter.should_translate("Composite {0} and {0,-10} and {0:N2}"));
+        assert!(!filter.should_translate("Python old %(name)s"));
+        assert!(!filter.should_translate("Escaped percent 100%%"));
+        assert!(!filter.should_translate("Single changed %S"));
+        // Natural text containing a percent sign is not a placeholder.
+        assert!(filter.should_translate("100 percent sure"));
+        assert!(filter.should_translate("Save 50% today"));
+    }
+
+    #[test]
+    fn test_extended_url_filtering() {
+        let config = FilterConfig::default();
+        let filter = PatternFilter::new(&config).expect("filter");
+
+        assert!(!filter.should_translate("Download ftp://files.example.com/a"));
+        assert!(!filter.should_translate("Socket wss://example.com/socket"));
+        assert!(!filter.should_translate("Mail mailto:test@example.com"));
+        assert!(!filter.should_translate("See [docs](https://example.com/docs)"));
+        assert!(filter.should_translate("Just a normal sentence"));
     }
 
     #[test]

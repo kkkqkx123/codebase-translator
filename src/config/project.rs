@@ -105,6 +105,7 @@ impl ProjectConfig {
         self.extraction.markdown_text = other.extraction.markdown_text;
         self.extraction.html_tag_text = other.extraction.html_tag_text;
         self.extraction.config_values = other.extraction.config_values;
+        self.extraction.doc_format_text = other.extraction.doc_format_text;
         if !other.extraction.custom_patterns.is_empty() {
             self.extraction.custom_patterns = other.extraction.custom_patterns;
         }
@@ -517,6 +518,9 @@ pub struct ExtractionConfig {
     /// Extract unquoted YAML/TOML/INI values
     #[serde(default = "default_true")]
     pub config_values: bool,
+    /// Extract reStructuredText / AsciiDoc body and subtitle text
+    #[serde(default = "default_true")]
+    pub doc_format_text: bool,
     /// Custom regex patterns (simple regex-based extraction)
     #[serde(default)]
     pub custom_patterns: Vec<CustomRegexPattern>,
@@ -534,6 +538,7 @@ impl Default for ExtractionConfig {
             markdown_text: true,
             html_tag_text: true,
             config_values: true,
+            doc_format_text: true,
             custom_patterns: Vec::new(),
             state_machine_patterns: Vec::new(),
         }

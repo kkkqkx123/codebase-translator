@@ -211,6 +211,7 @@ impl ParserCoordinator {
             markdown_text: extraction_config.markdown_text,
             html_tag_text: extraction_config.html_tag_text,
             config_values: extraction_config.config_values,
+            doc_format_text: extraction_config.doc_format_text,
         };
 
         Ok(Self {
@@ -402,6 +403,14 @@ impl ParserCoordinator {
             return Ok(units);
         }
 
+        let path_str = file.path.to_string_lossy();
+        if let Some(language) = ScannerLanguageConfig::from_filename(&path_str) {
+            let scanner = TextScanner::new(language, self.scanner_config.clone());
+            let regions = scanner.scan(content);
+            let units = self.regions_to_units(&regions, content, &file.path.display().to_string());
+            return Ok(units);
+        }
+
         if let Some(scanner) = TextScanner::from_extension(ext, self.scanner_config.clone()) {
             let regions = scanner.scan(content);
             let units = self.regions_to_units(&regions, content, &file.path.display().to_string());
@@ -580,6 +589,12 @@ impl ParserCoordinator {
             .into_iter()
             .map(|s| s.to_string())
             .collect();
+
+        for ext in ["rst", "adoc", "asciidoc", "srt", "vtt"] {
+            if !extensions.iter().any(|e| e == ext) {
+                extensions.push(ext.to_string());
+            }
+        }
 
         extensions.sort();
         extensions.dedup();

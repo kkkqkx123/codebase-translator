@@ -46,6 +46,9 @@ impl Default for ParserConfig {
 // Core extraction framework (traits, types, and implementations)
 pub mod core;
 
+// Supported-format capability checks
+pub mod capability;
+
 // Content filtering (includes language detection)
 pub mod filtering;
 

@@ -63,6 +63,7 @@ impl WorkflowBuilder {
         let translator =
             create_translation_service_with_stats(&self.global_config, &self.project_config, None)?;
         let parser = ParserFactory::create(&self.project_config)?;
+        self.warn_unsupported_includes(&parser);
         let writer =
             WriterFactory::from_project_config(&self.project_config, Some(&self.root_path))?;
         let (detector, encoder) = build_encoding_components(&self.project_config);
@@ -90,6 +91,7 @@ impl WorkflowBuilder {
             Some(shared_stats.clone()),
         )?;
         let parser = ParserFactory::create(&self.project_config)?;
+        self.warn_unsupported_includes(&parser);
         let writer =
             WriterFactory::from_project_config(&self.project_config, Some(&self.root_path))?;
         let (detector, encoder) = build_encoding_components(&self.project_config);
@@ -116,6 +118,23 @@ impl WorkflowBuilder {
     /// Get the project config
     pub fn project_config(&self) -> &ProjectConfig {
         &self.project_config
+    }
+
+    /// Warn about include patterns whose extension is not supported.
+    fn warn_unsupported_includes(&self, parser: &crate::parser::ParserCoordinator) {
+        let supported: std::collections::HashSet<String> =
+            parser.supported_extensions().into_iter().collect();
+        let unsupported = crate::parser::capability::unsupported_include_extensions(
+            &self.project_config.include.patterns,
+            &supported,
+        );
+        for (pattern, extension) in unsupported {
+            tracing::warn!(
+                pattern = %pattern,
+                extension = %extension,
+                "include pattern targets an unsupported file extension; matching files will be skipped"
+            );
+        }
     }
 
     /// Get the root path
