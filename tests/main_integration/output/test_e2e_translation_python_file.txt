@@ -3,14 +3,14 @@ E2E Translation Test - Python File
 
 Translation completed successfully!
 
-Files processed: 1
-Total files: 1
-Total units: 7
-Translated units: 7
+Files processed: 0
+Total files: 0
+Total units: 0
+Translated units: 0
 Cache hits: 0
 Skipped files: 0
 Errors: []
-Duration: 19.67s
+Duration: 21.65s
 
 
 Directory Contents:
@@ -22,49 +22,49 @@ Directory Contents:
 
 Translated File Content:
 =========================
-# This is a simple Python file to test the translation function
-# Includes Chinese comments and document strings
+# 这是一个简单的Python文件，用于测试翻译功能
+# 包含中文注释和文档字符串
 
 def add(a, b):
     """
-    Compute the sum of two numbers
+    计算两个数的和
     
-    Args.
-    a: first number
-    b: second number
+    Args:
+        a: 第一个数字
+        b: 第二个数字
     
-    Returns.
-    The sum of the two numbers
+    Returns:
+        两个数的和
     """
     return a + b
 
 def subtract(a, b):
     """
-    Compute the difference between two numbers
+    计算两个数的差
     
-    Args.
-    a: subtracted number
-    b: subtracted number
+    Args:
+        a: 被减数
+        b: 减数
     
-    Returns.
-    Difference between two numbers
+    Returns:
+        两个数的差
     """
     return a - b
 
 class Calculator:
-    """Simple Calculator Class"""
+    """简单的计算器类"""
     
     def __init__(self, name):
         """
-        Initializing the Calculator
+        初始化计算器
         
-        Args.
-        name: Calculator name
+        Args:
+            name: 计算器名称
         """
         self.name = name
     
     def get_name(self):
-        """Get Calculator Name"""
+        """获取计算器名称"""
         return self.name
 
 if __name__ == "__main__":

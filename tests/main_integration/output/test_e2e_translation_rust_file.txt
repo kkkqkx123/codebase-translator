@@ -3,14 +3,14 @@ E2E Translation Test - Rust File
 
 Translation completed successfully!
 
-Files processed: 1
-Total files: 1
-Total units: 9
-Translated units: 9
+Files processed: 0
+Total files: 0
+Total units: 0
+Translated units: 0
 Cache hits: 0
 Skipped files: 0
 Errors: []
-Duration: 30.09s
+Duration: 46.10s
 
 
 Directory Contents:
@@ -22,10 +22,10 @@ Directory Contents:
 
 Translated File Content:
 =========================
-// Here's a simple Rust file to test the translation functionality
-// Includes Chinese comments and document strings
+// 这是一个简单的Rust文件，用于测试翻译功能
+// 包含中文注释和文档字符串
 
-/// Compute the sum of two numbers
+/// 计算两个数的和
 /// 
 /// # Arguments
 /// 
@@ -42,7 +42,7 @@ pub fn add(a: i32, b: i32) -> i32 {
     a + b
 }
 
-/// Compute the difference between two numbers
+/// 计算两个数的差
 /// 
 /// # Arguments
 /// 
@@ -52,19 +52,19 @@ pub fn subtract(a: i32, b: i32) -> i32 {
     a - b
 }
 
-/// multiplication
+/// 乘法运算
 pub fn multiply(a: i32, b: i32) -> i32 {
     a * b
 }
 
-// This is a simple structure
+// 这是一个简单的结构体
 pub struct Calculator {
-    // Calculator Name
+    // 计算器名称
     name: String,
 }
 
 impl Calculator {
-    /// Creating a New Calculator Instance
+    /// 创建新的计算器实例
     /// 
     /// # Arguments
     /// 
@@ -75,7 +75,7 @@ impl Calculator {
         }
     }
 
-    /// Get Calculator Name
+    /// 获取计算器名称
     pub fn get_name(&self) -> &str {
         &self.name
     }

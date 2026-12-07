@@ -1,4 +1,4 @@
-Extracted 9 translation units
+Extracted 11 translation units
 ==================================================
 
 --- Unit 1 ---
@@ -46,6 +46,17 @@ Raw Match:
 Should Translate: true
 
 --- Unit 5 ---
+ID: test_format_chinese.rs_double_quoted_string_11
+Type: StringLiteral
+Position: Line 14, Column 68 (Offset: 437)
+End Position: Line 14, Column 73 (Offset: 442)
+Content:
+admin
+Raw Match:
+"admin"
+Should Translate: true
+
+--- Unit 6 ---
 ID: test_format_chinese.rs_double_quoted_string_15
 Type: StringLiteral
 Position: Line 18, Column 29 (Offset: 542)
@@ -56,7 +67,18 @@ Raw Match:
 "处理文件 '{}' 大小为 {} 字节"
 Should Translate: true
 
---- Unit 6 ---
+--- Unit 7 ---
+ID: test_format_chinese.rs_line_comment_18
+Type: Comment
+Position: Line 21, Column 8 (Offset: 634)
+End Position: Line 21, Column 26 (Offset: 652)
+Content:
+Test print! macros
+Raw Match:
+// Test print! macros
+Should Translate: true
+
+--- Unit 8 ---
 ID: test_format_chinese.rs_double_quoted_string_19
 Type: StringLiteral
 Position: Line 22, Column 13 (Offset: 665)
@@ -67,7 +89,7 @@ Raw Match:
 "正在处理: {}"
 Should Translate: true
 
---- Unit 7 ---
+--- Unit 9 ---
 ID: test_format_chinese.rs_double_quoted_string_20
 Type: StringLiteral
 Position: Line 23, Column 15 (Offset: 705)
@@ -78,7 +100,7 @@ Raw Match:
 "完成: {}"
 Should Translate: true
 
---- Unit 8 ---
+--- Unit 10 ---
 ID: test_format_chinese.rs_double_quoted_string_21
 Type: StringLiteral
 Position: Line 24, Column 14 (Offset: 738)
@@ -89,7 +111,7 @@ Raw Match:
 "错误: {}"
 Should Translate: true
 
---- Unit 9 ---
+--- Unit 11 ---
 ID: test_format_chinese.rs_double_quoted_string_22
 Type: StringLiteral
 Position: Line 25, Column 16 (Offset: 773)

@@ -1,3 +1,7 @@
-Found 0 files
+Found 1 files
 ==================================================
+
+--- File 1 ---
+Path: nested_dir/nested.rs
+Size: 72 bytes
 

@@ -3,23 +3,23 @@ E2E Translation Test - Cache Behavior
 
 First Translation Run:
 ======================
-Files processed: 1
-Total files: 1
-Total units: 9
-Translated units: 9
-Cache hits: 0
-Skipped files: 0
-Errors: []
-Duration: 55.21s
-
-
-Second Translation Run (should use cache):
-==========================================
-Files processed: 1
-Total files: 1
+Files processed: 0
+Total files: 0
 Total units: 0
 Translated units: 0
 Cache hits: 0
 Skipped files: 0
 Errors: []
-Duration: 0.04s
+Duration: 46.44s
+
+
+Second Translation Run (should use cache):
+==========================================
+Files processed: 0
+Total files: 0
+Total units: 0
+Translated units: 0
+Cache hits: 0
+Skipped files: 0
+Errors: []
+Duration: 46.17s

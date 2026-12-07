@@ -6,3 +6,7 @@ go.sum
 tests/hurl
 target
 .translator
+
+# 测试运行产物（不应提交入库）
+tests/**/output/
+tests/config_test/

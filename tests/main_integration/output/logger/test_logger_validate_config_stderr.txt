@@ -1,7 +1,7 @@
 Logger Config Validation Test - stderr
 =====================================
 
-Config: LoggingConfig { level: "debug", output: "stderr", file: None, format: "json" }
+Config: LoggingConfig { level: "debug", output: "stderr", file: None, format: "json", span_events: false }
 Validation result: Ok(())
 
 stderr config validation passed!

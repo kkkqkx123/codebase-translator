@@ -1,7 +1,7 @@
 Logger Initialization Test - stderr
 =====================================
 
-Config: LoggingConfig { level: "debug", output: "stderr", file: None, format: "json" }
+Config: LoggingConfig { level: "debug", output: "stderr", file: None, format: "json", span_events: false }
 Init result: Ok(())
 
 stderr logger initialization passed!

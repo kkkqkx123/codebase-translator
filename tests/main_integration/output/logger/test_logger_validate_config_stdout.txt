@@ -1,7 +1,7 @@
 Logger Config Validation Test - stdout
 =====================================
 
-Config: LoggingConfig { level: "info", output: "stdout", file: None, format: "pretty" }
+Config: LoggingConfig { level: "info", output: "stdout", file: None, format: "pretty", span_events: false }
 Validation result: Ok(())
 
 stdout config validation passed!

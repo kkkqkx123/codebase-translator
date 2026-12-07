@@ -1,4 +1,4 @@
-Extracted 11 translation units
+Extracted 17 translation units
 ==================================================
 
 --- Unit 1 ---
@@ -35,6 +35,39 @@ Raw Match:
 Should Translate: true
 
 --- Unit 4 ---
+ID: simple_rust.rs_doc_comment_4
+Type: DocString
+Position: Line 8, Column 5 (Offset: 159)
+End Position: Line 8, Column 28 (Offset: 182)
+Content:
+`a` - 第一个数字
+Raw Match:
+/// * `a` - 第一个数字
+Should Translate: true
+
+--- Unit 5 ---
+ID: simple_rust.rs_doc_comment_5
+Type: DocString
+Position: Line 9, Column 5 (Offset: 187)
+End Position: Line 9, Column 28 (Offset: 210)
+Content:
+`b` - 第二个数字
+Raw Match:
+/// * `b` - 第二个数字
+Should Translate: true
+
+--- Unit 6 ---
+ID: simple_rust.rs_doc_comment_9
+Type: DocString
+Position: Line 15, Column 5 (Offset: 276)
+End Position: Line 15, Column 27 (Offset: 298)
+Content:
+assert_eq!(result, 3);
+Raw Match:
+/// assert_eq!(result, 3);
+Should Translate: true
+
+--- Unit 7 ---
 ID: simple_rust.rs_doc_comment_11
 Type: DocString
 Position: Line 21, Column 5 (Offset: 360)
@@ -45,7 +78,29 @@ Raw Match:
 /// 计算两个数的差
 Should Translate: true
 
---- Unit 5 ---
+--- Unit 8 ---
+ID: simple_rust.rs_doc_comment_13
+Type: DocString
+Position: Line 25, Column 5 (Offset: 412)
+End Position: Line 25, Column 22 (Offset: 429)
+Content:
+`a` - 被减数
+Raw Match:
+/// * `a` - 被减数
+Should Translate: true
+
+--- Unit 9 ---
+ID: simple_rust.rs_doc_comment_14
+Type: DocString
+Position: Line 26, Column 5 (Offset: 434)
+End Position: Line 26, Column 19 (Offset: 448)
+Content:
+`b` - 减数
+Raw Match:
+/// * `b` - 减数
+Should Translate: true
+
+--- Unit 10 ---
 ID: simple_rust.rs_doc_comment_15
 Type: DocString
 Position: Line 31, Column 5 (Offset: 507)
@@ -56,7 +111,7 @@ Raw Match:
 /// 乘法运算
 Should Translate: true
 
---- Unit 6 ---
+--- Unit 11 ---
 ID: simple_rust.rs_line_comment_16
 Type: Comment
 Position: Line 36, Column 4 (Offset: 577)
@@ -67,7 +122,7 @@ Raw Match:
 // 这是一个简单的结构体
 Should Translate: true
 
---- Unit 7 ---
+--- Unit 12 ---
 ID: simple_rust.rs_line_comment_17
 Type: Comment
 Position: Line 38, Column 8 (Offset: 639)
@@ -78,7 +133,7 @@ Raw Match:
 // 计算器名称
 Should Translate: true
 
---- Unit 8 ---
+--- Unit 13 ---
 ID: simple_rust.rs_doc_comment_18
 Type: DocString
 Position: Line 43, Column 9 (Offset: 702)
@@ -89,7 +144,18 @@ Raw Match:
 /// 创建新的计算器实例
 Should Translate: true
 
---- Unit 9 ---
+--- Unit 14 ---
+ID: simple_rust.rs_doc_comment_20
+Type: DocString
+Position: Line 47, Column 9 (Offset: 776)
+End Position: Line 47, Column 35 (Offset: 802)
+Content:
+`name` - 计算器名称
+Raw Match:
+/// * `name` - 计算器名称
+Should Translate: true
+
+--- Unit 15 ---
 ID: simple_rust.rs_doc_comment_21
 Type: DocString
 Position: Line 54, Column 9 (Offset: 922)
@@ -100,7 +166,7 @@ Raw Match:
 /// 获取计算器名称
 Should Translate: true
 
---- Unit 10 ---
+--- Unit 16 ---
 ID: simple_rust.rs_double_quoted_string_22
 Type: StringLiteral
 Position: Line 61, Column 15 (Offset: 1035)
@@ -111,7 +177,7 @@ Raw Match:
 "测试翻译功能"
 Should Translate: true
 
---- Unit 11 ---
+--- Unit 17 ---
 ID: simple_rust.rs_double_quoted_string_23
 Type: StringLiteral
 Position: Line 63, Column 15 (Offset: 1101)

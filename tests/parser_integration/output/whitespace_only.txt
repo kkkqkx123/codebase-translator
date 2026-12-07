@@ -1,3 +1,0 @@
-Extracted 0 translation units from whitespace_only
-==================================================
-

@@ -1,7 +1,7 @@
 Logger Initialization Test - stdout
 =====================================
 
-Config: LoggingConfig { level: "info", output: "stdout", file: None, format: "pretty" }
+Config: LoggingConfig { level: "info", output: "stdout", file: None, format: "pretty", span_events: false }
 Init result: Ok(())
 
 stdout logger initialization passed!

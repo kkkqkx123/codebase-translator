@@ -3,14 +3,14 @@ E2E Translation Test - Markdown File
 
 Translation completed successfully!
 
-Files processed: 1
-Total files: 1
+Files processed: 0
+Total files: 0
 Total units: 0
 Translated units: 0
 Cache hits: 0
 Skipped files: 0
 Errors: []
-Duration: 0.24s
+Duration: 37.02s
 
 
 Directory Contents:

@@ -1,7 +1,7 @@
 Logger Config Validation Test - file without path
 ===================================================
 
-Config: LoggingConfig { level: "info", output: "file", file: None, format: "pretty" }
+Config: LoggingConfig { level: "info", output: "file", file: None, format: "pretty", span_events: false }
 Validation result: Ok(())
 
 file config without path validation passed (uses default path)!

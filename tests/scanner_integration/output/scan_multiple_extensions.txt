@@ -2,26 +2,26 @@ Found 4 files
 ==================================================
 
 --- File 1 ---
-Path: \\?\E:\project\codebase-translator\tests\scanner_integration\fixtures\nested_dir\nested.rs
-Relative: \\?\E:\project\codebase-translator\tests\scanner_integration\fixtures\nested_dir\nested.rs
-Size: 73 bytes
-Modified: SystemTime { intervals: 134185466817293919 }
+Path: /workspace/codebase-translator/tests/scanner_integration/fixtures/simple_python.py
+Relative: simple_python.py
+Size: 122 bytes
+Modified: SystemTime { tv_sec: 1796653410, tv_nsec: 872747409 }
 
 --- File 2 ---
-Path: \\?\E:\project\codebase-translator\tests\scanner_integration\fixtures\simple_javascript.js
-Relative: \\?\E:\project\codebase-translator\tests\scanner_integration\fixtures\simple_javascript.js
-Size: 110 bytes
-Modified: SystemTime { intervals: 134182358414502369 }
+Path: /workspace/codebase-translator/tests/scanner_integration/fixtures/simple_rust.rs
+Relative: simple_rust.rs
+Size: 88 bytes
+Modified: SystemTime { tv_sec: 1796653410, tv_nsec: 872747409 }
 
 --- File 3 ---
-Path: \\?\E:\project\codebase-translator\tests\scanner_integration\fixtures\simple_python.py
-Relative: \\?\E:\project\codebase-translator\tests\scanner_integration\fixtures\simple_python.py
-Size: 122 bytes
-Modified: SystemTime { intervals: 134182358408395075 }
+Path: /workspace/codebase-translator/tests/scanner_integration/fixtures/nested_dir/nested.rs
+Relative: nested_dir/nested.rs
+Size: 72 bytes
+Modified: SystemTime { tv_sec: 1796653410, tv_nsec: 868747363 }
 
 --- File 4 ---
-Path: \\?\E:\project\codebase-translator\tests\scanner_integration\fixtures\simple_rust.rs
-Relative: \\?\E:\project\codebase-translator\tests\scanner_integration\fixtures\simple_rust.rs
-Size: 89 bytes
-Modified: SystemTime { intervals: 134185466817277952 }
+Path: /workspace/codebase-translator/tests/scanner_integration/fixtures/simple_javascript.js
+Relative: simple_javascript.js
+Size: 110 bytes
+Modified: SystemTime { tv_sec: 1796653410, tv_nsec: 868747363 }
 
