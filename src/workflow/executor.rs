@@ -53,8 +53,8 @@ impl From<&ProjectConfig> for WorkflowConfig {
     fn from(config: &ProjectConfig) -> Self {
         Self {
             root_path: ".".to_string(),
-            include_patterns: config.include.patterns.clone(),
-            exclude_patterns: config.exclude.patterns.clone(),
+            include_patterns: config.get_include_patterns(),
+            exclude_patterns: config.get_exclude_patterns(),
             follow_symlinks: config.exclude.follow_symlinks,
             respect_gitignore: config.exclude.respect_gitignore,
             gitignore_patterns: config.exclude.gitignore_patterns.clone(),
@@ -195,7 +195,11 @@ impl TranslationWorkflow {
             )
         };
 
-        let concurrency = self.workflow_config.concurrency.max(1);
+        let concurrency = self
+            .workflow_config
+            .concurrency
+            .max(1)
+            .min(self.project_config.writer.max_concurrent_writes.max(1));
         let file_results: Vec<(FileEntry, Result<crate::workflow::FileProcessResult>)> =
             if concurrency > 1 && files.len() > 1 {
                 let pool = rayon::ThreadPoolBuilder::new()
@@ -347,5 +351,21 @@ mod tests {
         assert_eq!(result.files_processed, 0);
         assert_eq!(result.duration_secs, 0.0);
         assert_eq!(result.stats.total_files, 0);
+    }
+
+    #[test]
+    fn test_workflow_config_from_applies_builtin_excludes_and_default_includes() {
+        let mut config = ProjectConfig::default();
+        config.include.patterns = Vec::new();
+        config.exclude.patterns = vec!["vendor/**".to_string()];
+
+        let wf = WorkflowConfig::from(&config);
+
+        // Empty include falls back to default patterns (not "match everything").
+        assert!(!wf.include_patterns.is_empty());
+        // Built-in exclusions are merged in even with a custom exclude list.
+        assert!(wf.exclude_patterns.iter().any(|p| p == "target/**"));
+        assert!(wf.exclude_patterns.iter().any(|p| p == ".git/**"));
+        assert!(wf.exclude_patterns.iter().any(|p| p == "vendor/**"));
     }
 }

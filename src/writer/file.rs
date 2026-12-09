@@ -25,6 +25,10 @@ pub struct WriterConfig {
     pub backup: bool,
     /// Backup directory (empty means same directory as original file)
     pub backup_dir: Option<PathBuf>,
+    /// Maximum number of files written concurrently
+    pub max_concurrent_writes: usize,
+    /// Whether to normalize output to the original file's line endings
+    pub preserve_formatting: bool,
     /// Strict encoding mode
     pub strict_encoding: bool,
 }
@@ -35,6 +39,8 @@ impl Default for WriterConfig {
             preview_only: false,
             backup: true,
             backup_dir: None,
+            max_concurrent_writes: 10,
+            preserve_formatting: true,
             strict_encoding: false,
         }
     }
@@ -84,9 +90,9 @@ impl FileWriter {
         );
 
         // Check preview only mode first to avoid unnecessary processing
-        let is_preview_only = {
+        let (is_preview_only, preserve_formatting) = {
             let config = self.config.read().await;
-            config.preview_only
+            (config.preview_only, config.preserve_formatting)
         };
 
         if is_preview_only {
@@ -103,7 +109,11 @@ impl FileWriter {
             let line_ending = detect_line_ending(&content);
 
             let modified = TranslationApplier::apply_translations(&content, &units_owned)?;
-            let modified = normalize_line_ending(&modified, line_ending);
+            let modified = if preserve_formatting {
+                normalize_line_ending(&modified, line_ending)
+            } else {
+                modified
+            };
 
             Ok::<(String, String), crate::core::error::TranslateError>((
                 content.to_string(),

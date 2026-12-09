@@ -27,8 +27,11 @@ pub struct GlobalConfig {
     /// Logging configuration
     #[serde(default)]
     pub logging: LoggingConfig,
-    /// Global limits configuration
-    #[serde(default)]
+    /// Global rate/limit configuration.
+    ///
+    /// Accepts both `[limits]` (legacy) and `[rate_limits]` (preferred, since the
+    /// project-level `[limits]` section means max file size — different meaning).
+    #[serde(default, alias = "rate_limits")]
     pub limits: LimitConfig,
 }
 

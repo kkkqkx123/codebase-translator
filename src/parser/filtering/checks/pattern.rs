@@ -107,8 +107,7 @@ impl PatternFilter {
             // C# / .NET composite format: {0}, {0,-10}, {0:N2}
             Regex::new(r"\{\d+(?:[,:][^}]*)?\}").expect("Invalid placeholder regex"),
             // Python old-style mapping: %(name)s
-            Regex::new(r"%\([A-Za-z_][A-Za-z0-9_]*\)[sd]")
-                .expect("Invalid placeholder regex"),
+            Regex::new(r"%\([A-Za-z_][A-Za-z0-9_]*\)[sd]").expect("Invalid placeholder regex"),
         ]
     }
 

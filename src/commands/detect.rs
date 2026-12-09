@@ -43,11 +43,7 @@ pub struct DetectArgs {
 }
 
 impl Command for DetectArgs {
-    fn execute(
-        &self,
-        _global_config: &GlobalConfig,
-        _project_config: &ProjectConfig,
-    ) -> Result<()> {
+    fn execute(&self, _global_config: &GlobalConfig, project_config: &ProjectConfig) -> Result<()> {
         let scanner = FSScanner::new();
 
         let target_script = self.parse_target_script()?;
@@ -59,11 +55,24 @@ impl Command for DetectArgs {
             "Starting language script detection"
         );
 
+        // CLI patterns take precedence; when no explicit flags are given, fall
+        // back to the project configuration so detection honours `.translator.toml`.
+        let include_patterns = if self.include.is_empty() {
+            project_config.get_include_patterns()
+        } else {
+            self.include.clone()
+        };
+        let exclude_patterns = if self.exclude.is_empty() {
+            project_config.get_exclude_patterns()
+        } else {
+            self.exclude.clone()
+        };
+
         // Scan files
         let opts = ScanOptions {
             root_path: self.path.clone(),
-            include_patterns: self.include.clone(),
-            exclude_patterns: self.exclude.clone(),
+            include_patterns,
+            exclude_patterns,
             respect_gitignore: self.respect_gitignore,
             ..Default::default()
         };

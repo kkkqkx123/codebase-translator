@@ -70,6 +70,8 @@ patterns = [
     "*.gen.go",
     "*.pb.cc",
     "*.pb.h",
+    "target/**",
+    ".translator/**",
 ]
 # 是否遵循 .gitignore 文件（默认为 true）
 respect_gitignore = true

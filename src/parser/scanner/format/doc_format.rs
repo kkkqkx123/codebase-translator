@@ -342,18 +342,30 @@ mod tests {
     #[test]
     fn vtt_skips_header_and_timeline() {
         let vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n字幕内容\n";
-        assert_eq!(contents(vtt, DocFormatKind::Vtt), vec!["字幕内容".to_string()]);
+        assert_eq!(
+            contents(vtt, DocFormatKind::Vtt),
+            vec!["字幕内容".to_string()]
+        );
     }
 
     #[test]
     fn from_extension_maps_formats() {
-        assert_eq!(DocFormatKind::from_extension("rst"), Some(DocFormatKind::Rst));
+        assert_eq!(
+            DocFormatKind::from_extension("rst"),
+            Some(DocFormatKind::Rst)
+        );
         assert_eq!(
             DocFormatKind::from_extension("adoc"),
             Some(DocFormatKind::Asciidoc)
         );
-        assert_eq!(DocFormatKind::from_extension("srt"), Some(DocFormatKind::Srt));
-        assert_eq!(DocFormatKind::from_extension("vtt"), Some(DocFormatKind::Vtt));
+        assert_eq!(
+            DocFormatKind::from_extension("srt"),
+            Some(DocFormatKind::Srt)
+        );
+        assert_eq!(
+            DocFormatKind::from_extension("vtt"),
+            Some(DocFormatKind::Vtt)
+        );
         assert_eq!(DocFormatKind::from_extension("md"), None);
     }
 }

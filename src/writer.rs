@@ -73,6 +73,8 @@ impl WriterFactory {
                 .as_ref()
                 .filter(|s| !s.is_empty())
                 .map(std::path::PathBuf::from),
+            max_concurrent_writes: project_config.writer.max_concurrent_writes.max(1),
+            preserve_formatting: project_config.writer.preserve_formatting,
             strict_encoding: false,
         };
 

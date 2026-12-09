@@ -45,6 +45,26 @@ pub use batch::{create_batch_translator, BatchTranslator};
 // Re-export sync translation service
 pub use service::{BatchTranslationService, TranslationService};
 
+/// Resolve the effective provider names for this run.
+///
+/// Priority (high → low):
+/// 1. `global.enabled_providers` when non-empty (multi-provider pool / load balancing).
+/// 2. `project.translate.provider` otherwise, so a project config can actually
+///    select the provider instead of being ignored.
+///
+/// This is the single source of truth shared by the translation service factory,
+/// `status` and `validate`, so what is reported matches what actually runs.
+pub fn resolve_provider_names(
+    global_config: &GlobalConfig,
+    project_config: &ProjectConfig,
+) -> Vec<String> {
+    if !global_config.enabled_providers.is_empty() {
+        global_config.enabled_providers.clone()
+    } else {
+        vec![project_config.translate.provider.to_string()]
+    }
+}
+
 /// Create translator instance from global and project configs
 /// Always creates all enabled translators for load balancing and failover
 pub fn create_translation_service(
@@ -60,7 +80,7 @@ pub fn create_translation_service_with_stats(
     project_config: &ProjectConfig,
     shared_stats: Option<std::sync::Arc<SharedStats>>,
 ) -> Result<TranslationService> {
-    let enabled_providers = global_config.get_enabled_providers();
+    let enabled_providers = resolve_provider_names(global_config, project_config);
     info!(
         enabled_providers = ?enabled_providers,
         "Creating translation service with all enabled providers"
@@ -240,25 +260,47 @@ fn create_batch_options(
     global_config: &GlobalConfig,
     project_config: &ProjectConfig,
 ) -> common::BatchOptions {
-    let rate_limit = effective_rate_limit(global_config);
+    let rate_limit = effective_rate_limit(global_config, project_config);
+
+    let max_char_count = if global_config.limits.max_char_count > 0 {
+        global_config.limits.max_char_count as usize
+    } else {
+        5000
+    };
 
     common::BatchOptions {
         rate_limit,
         workers: project_config.translate.concurrency.max(1),
-        max_retries: 3,
+        max_retries: effective_max_retries(global_config, project_config),
         limit_policy: Some(common::LimitPolicy {
             rate_limit,
-            max_char_count: 5000,
+            max_char_count,
             split_max_chars: global_config.limits.split_max_chars as usize,
         }),
         batch_size: project_config.translate.batch_size.max(1),
     }
 }
 
-fn effective_rate_limit(global_config: &GlobalConfig) -> u32 {
+/// Effective retry count: the maximum configured `max_retries` among the
+/// providers actually in use (falls back to 3 when none is configured).
+fn effective_max_retries(global_config: &GlobalConfig, project_config: &ProjectConfig) -> usize {
+    let mut retries = Vec::new();
+
+    for provider in resolve_provider_names(global_config, project_config) {
+        match provider.to_lowercase().as_str() {
+            "deeplx" => retries.push(global_config.deeplx.max_retries as usize),
+            "tencent" => retries.push(global_config.tencent.max_retries as usize),
+            _ => {}
+        }
+    }
+
+    retries.into_iter().filter(|r| *r > 0).max().unwrap_or(3)
+}
+
+fn effective_rate_limit(global_config: &GlobalConfig, project_config: &ProjectConfig) -> u32 {
     let mut limits = Vec::new();
 
-    for provider in global_config.get_enabled_providers() {
+    for provider in resolve_provider_names(global_config, project_config) {
         match provider.to_lowercase().as_str() {
             "deeplx" => limits.push(global_config.deeplx.rate_limit),
             "tencent" => limits.push(global_config.tencent.rate_limit),
@@ -280,4 +322,32 @@ fn effective_rate_limit(global_config: &GlobalConfig) -> u32 {
         .filter(|limit| *limit > 0)
         .min()
         .unwrap_or(10)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::global::GlobalConfig;
+    use crate::config::project::ProjectConfig;
+
+    #[test]
+    fn test_resolve_provider_names_prefers_enabled_pool() {
+        let global = GlobalConfig {
+            enabled_providers: vec!["deeplx".to_string(), "llm".to_string()],
+            ..Default::default()
+        };
+        let project = ProjectConfig::default();
+        assert_eq!(
+            resolve_provider_names(&global, &project),
+            vec!["deeplx", "llm"]
+        );
+    }
+
+    #[test]
+    fn test_resolve_provider_names_falls_back_to_project_provider() {
+        let global = GlobalConfig::default(); // enabled_providers is empty
+        let mut project = ProjectConfig::default();
+        project.translate.provider = ProviderType::LLM;
+        assert_eq!(resolve_provider_names(&global, &project), vec!["llm"]);
+    }
 }

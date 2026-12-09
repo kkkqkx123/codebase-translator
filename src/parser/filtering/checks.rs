@@ -18,6 +18,4 @@ pub use length::LengthFilter;
 pub use pattern::PatternFilter;
 
 // Re-export language detection types for advanced usage
-pub use language::{
-    LanguageDetector, LanguageInfo, QuickDetector, SampledDetector, Script,
-};
+pub use language::{LanguageDetector, LanguageInfo, QuickDetector, SampledDetector, Script};

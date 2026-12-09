@@ -179,7 +179,7 @@ pub fn expand_env_vars(input: &str) -> String {
         input = %input,
         "Expanding environment variables"
     );
-    let re = Regex::new(r"\$\{(\w+)\}|\$(\w+)").expect("Invalid regex pattern");
+    let re = Regex::new(r"\$\{(\w+)\}|\$([A-Z_][A-Z0-9_]*)").expect("Invalid regex pattern");
     let result = re
         .replace_all(input, |caps: &regex::Captures| {
             let var_name = caps
@@ -211,7 +211,7 @@ pub fn expand_env_vars(input: &str) -> String {
 ///
 /// `true` if the string contains placeholders, `false` otherwise.
 pub fn has_env_vars(input: &str) -> bool {
-    let re = Regex::new(r"\$\{(\w+)\}|\$(\w+)").expect("Invalid regex pattern");
+    let re = Regex::new(r"\$\{(\w+)\}|\$([A-Z_][A-Z0-9_]*)").expect("Invalid regex pattern");
     re.is_match(input)
 }
 
@@ -296,6 +296,10 @@ mod tests {
         assert_eq!(expand_env_vars("$TEST_VAR $ANOTHER_VAR"), "hello world");
         assert_eq!(expand_env_vars("${MISSING_VAR}"), "${MISSING_VAR}");
         assert_eq!(expand_env_vars("$MISSING_VAR"), "$MISSING_VAR");
+        // Bare lowercase / digit-prefixed tokens are not treated as env vars,
+        // avoiding accidental expansion of regexes or literals like `$foo`.
+        assert_eq!(expand_env_vars("$foo"), "$foo");
+        assert_eq!(expand_env_vars("price $5"), "price $5");
     }
 
     #[test]

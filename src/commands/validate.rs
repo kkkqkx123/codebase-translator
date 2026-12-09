@@ -4,7 +4,7 @@ use tracing::{debug, info};
 use crate::{
     config::{global::GlobalConfig, project::ProjectConfig},
     core::error::{Result, TranslateError},
-    translator::ProviderType,
+    translator::resolve_provider_names,
 };
 
 use super::Command;
@@ -31,37 +31,47 @@ fn validate_config(global: &GlobalConfig, project: &ProjectConfig) -> Result<()>
         ));
     }
 
-    debug!(
-        target_lang = %project.translate.target_lang,
-        provider = ?project.translate.provider,
-        "Validating provider configuration"
-    );
+    // Reuse the global validation (provider pool, credentials, logging).
+    // Clone because validation may normalize/filter providers in place.
+    let mut global_checked = global.clone();
+    global_checked
+        .validate()
+        .map_err(|e| TranslateError::Config(format!("Global configuration invalid: {}", e)))?;
 
-    match project.translate.provider {
-        ProviderType::DeepLX => {
-            info!("Using DeepLX provider at: {}", global.deeplx.api_url);
-            debug!("DeepLX configuration validated");
-        }
-        ProviderType::LLM => {
-            if global.llm.providers.is_empty() {
-                return Err(TranslateError::Config(
-                    "No LLM providers configured".to_string(),
-                ));
+    // Validate the providers that will actually be used at runtime.
+    let providers = resolve_provider_names(global, project);
+    info!(providers = ?providers, "Effective providers");
+
+    for provider in &providers {
+        match provider.to_lowercase().as_str() {
+            "deeplx" => {
+                info!("Using DeepLX provider at: {}", global.deeplx.api_url);
             }
-            info!(
-                providers_count = global.llm.providers.len(),
-                "Using LLM provider"
-            );
-            debug!("LLM configuration validated");
-        }
-        ProviderType::Tencent => {
-            if global.tencent.secret_id.is_none() || global.tencent.secret_key.is_none() {
-                return Err(TranslateError::Config(
-                    "Tencent Cloud requires secret_id and secret_key".to_string(),
-                ));
+            "llm" => {
+                if global.llm.providers.is_empty() {
+                    return Err(TranslateError::Config(
+                        "No LLM providers configured".to_string(),
+                    ));
+                }
+                info!(
+                    providers_count = global.llm.providers.len(),
+                    "Using LLM provider"
+                );
             }
-            info!("Using Tencent Cloud provider");
-            debug!("Tencent Cloud configuration validated");
+            "tencent" => {
+                if global.tencent.secret_id.is_none() || global.tencent.secret_key.is_none() {
+                    return Err(TranslateError::Config(
+                        "Tencent Cloud requires secret_id and secret_key".to_string(),
+                    ));
+                }
+                info!("Using Tencent Cloud provider");
+            }
+            other => {
+                return Err(TranslateError::Config(format!(
+                    "Unknown provider: {}",
+                    other
+                )));
+            }
         }
     }
 

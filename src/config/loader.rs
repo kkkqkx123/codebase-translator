@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use crate::core::error::{Result, TranslateError};
 
 use super::{env::EnvLoader, global::GlobalConfig, project::ProjectConfig};
-use crate::config::global::LoggingConfig;
 
 /// Configuration loader
 pub struct ConfigLoader {
@@ -154,25 +153,11 @@ impl ConfigLoader {
         let mut global = self.load_global()?;
         let project = self.load_project()?;
 
-        // Merge logging configuration: project config overrides global config
-        // Only override fields that are explicitly set (non-default) in project config
+        // Merge logging configuration: project config overrides global config.
+        // A patch type is used so that a project can override any field,
+        // including setting it back to the default value.
         if let Some(ref project_logging) = project.logging {
-            // Check if project logging has non-default values before overriding
-            let default_logging = LoggingConfig::default();
-
-            // Only override individual fields if they differ from defaults
-            if project_logging.level != default_logging.level {
-                global.logging.level = project_logging.level.clone();
-            }
-            if project_logging.format != default_logging.format {
-                global.logging.format = project_logging.format.clone();
-            }
-            if project_logging.output != default_logging.output {
-                global.logging.output = project_logging.output.clone();
-            }
-            if project_logging.file.is_some() {
-                global.logging.file = project_logging.file.clone();
-            }
+            project_logging.apply(&mut global.logging);
         }
 
         // Apply environment variable overrides (highest priority)
@@ -231,10 +216,10 @@ impl ConfigLoader {
 
         // 4. User config directory
         if let Some(config_dir) = dirs::config_dir() {
-            paths.push(config_dir.join("codebase-translator").join("config.toml"));
+            paths.push(config_dir.join("codebase-translate").join("config.toml"));
             paths.push(
                 config_dir
-                    .join("codebase-translator")
+                    .join("codebase-translate")
                     .join("translator.toml"),
             );
         }

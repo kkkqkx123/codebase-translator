@@ -14,8 +14,7 @@ fn create_test_file(content: &str, path: &str) -> File {
 }
 
 fn create_test_coordinator() -> ParserCoordinator {
-    ParserCoordinator::with_defaults(ParserConfig::default())
-        .expect("Failed to create coordinator")
+    ParserCoordinator::with_defaults(ParserConfig::default()).expect("Failed to create coordinator")
 }
 
 mod empty_content_tests {
@@ -26,7 +25,9 @@ mod empty_content_tests {
         let coordinator = create_test_coordinator();
 
         let file = create_test_file("", "empty.rs");
-        let units = coordinator.parse_file(&file).expect("Parsing should succeed");
+        let units = coordinator
+            .parse_file(&file)
+            .expect("Parsing should succeed");
 
         assert!(units.is_empty(), "Empty file should produce no units");
     }
@@ -36,9 +37,14 @@ mod empty_content_tests {
         let coordinator = create_test_coordinator();
 
         let file = create_test_file("   \n\t\n  ", "whitespace.rs");
-        let units = coordinator.parse_file(&file).expect("Parsing should succeed");
+        let units = coordinator
+            .parse_file(&file)
+            .expect("Parsing should succeed");
 
-        assert!(units.is_empty(), "Whitespace-only file should produce no units");
+        assert!(
+            units.is_empty(),
+            "Whitespace-only file should produce no units"
+        );
     }
 
     #[test]
@@ -46,9 +52,14 @@ mod empty_content_tests {
         let coordinator = create_test_coordinator();
 
         let file = create_test_file("\n\n\n\n", "newlines.rs");
-        let units = coordinator.parse_file(&file).expect("Parsing should succeed");
+        let units = coordinator
+            .parse_file(&file)
+            .expect("Parsing should succeed");
 
-        assert!(units.is_empty(), "Newlines-only file should produce no units");
+        assert!(
+            units.is_empty(),
+            "Newlines-only file should produce no units"
+        );
     }
 }
 
@@ -152,7 +163,9 @@ fn main() {}
 // العربية"#;
 
         let file = create_test_file(content, "utf8.rs");
-        let units = coordinator.parse_file(&file).expect("Parsing should succeed");
+        let units = coordinator
+            .parse_file(&file)
+            .expect("Parsing should succeed");
 
         assert!(!units.is_empty(), "Should handle UTF-8 content");
     }
@@ -166,7 +179,9 @@ fn main() {}
 // 🎉 Celebration"#;
 
         let file = create_test_file(content, "emoji.rs");
-        let units = coordinator.parse_file(&file).expect("Parsing should succeed");
+        let units = coordinator
+            .parse_file(&file)
+            .expect("Parsing should succeed");
 
         assert!(!units.is_empty(), "Should handle emojis in content");
     }
@@ -180,9 +195,14 @@ fn main() {}
 // Mathematical: ∑ ∏ ∫ √"#;
 
         let file = create_test_file(content, "unicode.rs");
-        let units = coordinator.parse_file(&file).expect("Parsing should succeed");
+        let units = coordinator
+            .parse_file(&file)
+            .expect("Parsing should succeed");
 
-        assert!(!units.is_empty(), "Should handle special Unicode characters");
+        assert!(
+            !units.is_empty(),
+            "Should handle special Unicode characters"
+        );
     }
 }
 
@@ -197,7 +217,9 @@ mod boundary_tests {
 fn main() {}"#;
 
         let file = create_test_file(content, "short.rs");
-        let units = coordinator.parse_file(&file).expect("Parsing should succeed");
+        let units = coordinator
+            .parse_file(&file)
+            .expect("Parsing should succeed");
 
         assert!(
             units.is_empty() || units.len() == 1,
@@ -215,10 +237,7 @@ fn main() {}"#;
         let file = create_test_file(&content, "long.rs");
         let result = coordinator.parse_file(&file);
 
-        assert!(
-            result.is_ok(),
-            "Should handle very long comment"
-        );
+        assert!(result.is_ok(), "Should handle very long comment");
     }
 
     #[test]
@@ -232,12 +251,11 @@ fn main() {}"#;
         content.push_str("fn main() {}");
 
         let file = create_test_file(&content, "many_comments.rs");
-        let units = coordinator.parse_file(&file).expect("Parsing should succeed");
+        let units = coordinator
+            .parse_file(&file)
+            .expect("Parsing should succeed");
 
-        assert!(
-            units.len() <= 1000,
-            "Should handle many small comments"
-        );
+        assert!(units.len() <= 1000, "Should handle many small comments");
     }
 
     #[test]
@@ -255,9 +273,14 @@ fn main() {}"#;
 }"#;
 
         let file = create_test_file(content, "nested.rs");
-        let units = coordinator.parse_file(&file).expect("Parsing should succeed");
+        let units = coordinator
+            .parse_file(&file)
+            .expect("Parsing should succeed");
 
-        assert!(!units.is_empty() || units.is_empty(), "Should handle deeply nested structure");
+        assert!(
+            !units.is_empty() || units.is_empty(),
+            "Should handle deeply nested structure"
+        );
     }
 }
 
@@ -328,10 +351,7 @@ mod string_processor_tests {
     fn test_unicode_string_processing() {
         let processor = StringProcessor::new();
 
-        assert_eq!(
-            processor.clean_string_literal("\"你好世界\""),
-            "你好世界"
-        );
+        assert_eq!(processor.clean_string_literal("\"你好世界\""), "你好世界");
         assert!(!processor.is_only_symbols("你好"));
     }
 }
@@ -349,10 +369,7 @@ fn main() {}"#;
         let file = create_test_file(content, "nested.rs");
         let result = coordinator.parse_file(&file);
 
-        assert!(
-            result.is_ok(),
-            "Should handle nested block comments"
-        );
+        assert!(result.is_ok(), "Should handle nested block comments");
     }
 
     #[test]
@@ -366,10 +383,7 @@ fn main() {}"#;
         let file = create_test_file(content, "comment_in_string.rs");
         let result = coordinator.parse_file(&file);
 
-        assert!(
-            result.is_ok(),
-            "Should handle comments inside strings"
-        );
+        assert!(result.is_ok(), "Should handle comments inside strings");
     }
 
     #[test]
@@ -381,9 +395,14 @@ fn main() {}"#;
 fn main() {}"#;
 
         let file = create_test_file(content, "string_in_comment.rs");
-        let units = coordinator.parse_file(&file).expect("Parsing should succeed");
+        let units = coordinator
+            .parse_file(&file)
+            .expect("Parsing should succeed");
 
-        assert!(!units.is_empty(), "Should extract comment with string inside");
+        assert!(
+            !units.is_empty(),
+            "Should extract comment with string inside"
+        );
     }
 }
 
@@ -397,9 +416,14 @@ mod file_edge_cases {
         let content = "#!/usr/bin/env rust\n";
 
         let file = create_test_file(content, "shebang.rs");
-        let units = coordinator.parse_file(&file).expect("Parsing should succeed");
+        let units = coordinator
+            .parse_file(&file)
+            .expect("Parsing should succeed");
 
-        assert!(units.is_empty() || !units.is_empty(), "Should handle shebang");
+        assert!(
+            units.is_empty() || !units.is_empty(),
+            "Should handle shebang"
+        );
     }
 
     #[test]
@@ -412,10 +436,7 @@ mod file_edge_cases {
         let file = File::new(PathBuf::from("bom.rs"), content, "utf-8");
         let result = coordinator.parse_file(&file);
 
-        assert!(
-            result.is_ok(),
-            "Should handle BOM"
-        );
+        assert!(result.is_ok(), "Should handle BOM");
     }
 
     #[test]
@@ -441,12 +462,11 @@ mod file_edge_cases {
         let content = "// Comment\r\nfn main() {}\r\n// Another\r\n";
 
         let file = create_test_file(content, "crlf.rs");
-        let units = coordinator.parse_file(&file).expect("Parsing should succeed");
+        let units = coordinator
+            .parse_file(&file)
+            .expect("Parsing should succeed");
 
-        assert!(
-            !units.is_empty(),
-            "Should handle CRLF line endings"
-        );
+        assert!(!units.is_empty(), "Should handle CRLF line endings");
     }
 }
 
@@ -466,12 +486,11 @@ mod stress_tests {
         }
 
         let file = create_test_file(&content, "large.rs");
-        let units = coordinator.parse_file(&file).expect("Parsing should succeed");
+        let units = coordinator
+            .parse_file(&file)
+            .expect("Parsing should succeed");
 
-        assert!(
-            !units.is_empty(),
-            "Should handle large files"
-        );
+        assert!(!units.is_empty(), "Should handle large files");
     }
 
     #[test]
@@ -484,10 +503,7 @@ mod stress_tests {
         let file = create_test_file(&content, "long_line.rs");
         let result = coordinator.parse_file(&file);
 
-        assert!(
-            result.is_ok(),
-            "Should handle very long lines"
-        );
+        assert!(result.is_ok(), "Should handle very long lines");
     }
 
     #[test]
@@ -497,9 +513,10 @@ mod stress_tests {
         let content = "// Comment\n".to_string() + &"\n".repeat(10000) + "fn main() {}";
 
         let file = create_test_file(&content, "empty_lines.rs");
-        let units = coordinator.parse_file(&file).expect("Parsing should succeed");
+        let units = coordinator
+            .parse_file(&file)
+            .expect("Parsing should succeed");
 
         assert!(!units.is_empty(), "Should handle many empty lines");
     }
 }
-

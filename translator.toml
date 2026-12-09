@@ -6,7 +6,7 @@
 #   1. 环境变量 TRANSLATOR_CONFIG_HOME 指定的目录
 #   2. 可执行文件所在目录（exe 同目录）
 #   3. 当前工作目录
-#   4. 用户配置目录：~/.config/translator/ (Linux/Mac) 或 %APPDATA%/translator/ (Windows)
+#   4. 用户配置目录：~/.config/codebase-translate/ (Linux/Mac) 或 %APPDATA%/codebase-translate/ (Windows)
 #
 # 安全提示：
 #   - 不要在此文件中直接写入 API 密钥等敏感信息

@@ -115,6 +115,33 @@ pub fn calculate_config_hash(config: &ProjectConfig) -> String {
         b"0"
     });
 
+    // Format-aware extraction switches (these change what content is extracted,
+    // so toggling them must invalidate the cache).
+    hasher.update(b"|extraction_markdown_text:");
+    hasher.update(if config.extraction.markdown_text {
+        b"1"
+    } else {
+        b"0"
+    });
+    hasher.update(b"|extraction_html_tag_text:");
+    hasher.update(if config.extraction.html_tag_text {
+        b"1"
+    } else {
+        b"0"
+    });
+    hasher.update(b"|extraction_config_values:");
+    hasher.update(if config.extraction.config_values {
+        b"1"
+    } else {
+        b"0"
+    });
+    hasher.update(b"|extraction_doc_format_text:");
+    hasher.update(if config.extraction.doc_format_text {
+        b"1"
+    } else {
+        b"0"
+    });
+
     // String literal extraction settings
     hasher.update(b"|string_literals:");
     hasher.update(if config.extraction.string_literals {
@@ -123,20 +150,73 @@ pub fn calculate_config_hash(config: &ProjectConfig) -> String {
         b"0"
     });
 
-    // Custom patterns
+    // Custom patterns (all fields that influence matching / extraction)
     hasher.update(b"|custom_patterns:");
     for pattern in &config.extraction.custom_patterns {
         hasher.update(pattern.name.as_bytes());
         hasher.update(b":");
         hasher.update(pattern.regex.as_bytes());
-        hasher.update(b",");
+        hasher.update(b":");
+        hasher.update(pattern.group.to_string().as_bytes());
+        hasher.update(b":");
+        for ext in &pattern.file_extensions {
+            hasher.update(ext.as_bytes());
+            hasher.update(b",");
+        }
+        hasher.update(b"|");
     }
 
-    // State machine patterns
+    // State machine patterns (all fields that influence matching / extraction)
     hasher.update(b"|state_machine_patterns:");
     for pattern in &config.extraction.state_machine_patterns {
         hasher.update(pattern.name.as_bytes());
-        hasher.update(b",");
+        hasher.update(b":");
+        hasher.update(pattern.initial_state.as_bytes());
+        hasher.update(b":");
+        for acc in &pattern.accepting_states {
+            hasher.update(acc.as_bytes());
+            hasher.update(b",");
+        }
+        hasher.update(b":");
+        match &pattern.extraction_rule {
+            crate::config::project::ExtractionRule::None => {
+                hasher.update(b"none");
+            }
+            crate::config::project::ExtractionRule::RemoveQuotes => {
+                hasher.update(b"remove_quotes");
+            }
+            crate::config::project::ExtractionRule::Regex {
+                pattern: rule_pattern,
+                group,
+            } => {
+                hasher.update(b"regex:");
+                hasher.update(rule_pattern.as_bytes());
+                hasher.update(b":");
+                hasher.update(group.to_string().as_bytes());
+            }
+            crate::config::project::ExtractionRule::RemoveCommentMarkers { comment_type } => {
+                hasher.update(b"rcm:");
+                hasher.update(comment_type.as_bytes());
+            }
+            crate::config::project::ExtractionRule::RemoveBrackets { bracket_type } => {
+                hasher.update(b"rb:");
+                hasher.update(bracket_type.as_bytes());
+            }
+        }
+        hasher.update(b":");
+        for state in &pattern.states {
+            hasher.update(state.name.as_bytes());
+            hasher.update(b":");
+            hasher.update(state.regex.as_bytes());
+            hasher.update(b":");
+            if let Some(cg) = state.capture_group {
+                hasher.update(cg.to_string().as_bytes());
+            }
+            hasher.update(b":");
+            hasher.update(if state.is_final { b"1" } else { b"0" });
+            hasher.update(b",");
+        }
+        hasher.update(b"|");
     }
 
     let hash = hasher.finalize();
@@ -227,5 +307,25 @@ mod tests {
             hash1, hash2,
             "Different filter settings should produce different hash"
         );
+    }
+
+    #[test]
+    fn test_config_hash_changes_with_format_extraction_switches() {
+        for mutate in [
+            |c: &mut ProjectConfig| c.extraction.markdown_text = false,
+            |c: &mut ProjectConfig| c.extraction.html_tag_text = false,
+            |c: &mut ProjectConfig| c.extraction.config_values = false,
+            |c: &mut ProjectConfig| c.extraction.doc_format_text = false,
+        ] {
+            let config1 = ProjectConfig::default();
+            let mut config2 = ProjectConfig::default();
+            mutate(&mut config2);
+
+            assert_ne!(
+                calculate_config_hash(&config1),
+                calculate_config_hash(&config2),
+                "Toggling a format extraction switch must change the config hash"
+            );
+        }
     }
 }

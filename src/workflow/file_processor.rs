@@ -366,14 +366,18 @@ impl<'a> FileProcessor<'a> {
             );
         }
 
-        // Get source language for translation - use first source lang or default to "auto"
-        let source_lang = self
-            .project_config
-            .translate
-            .source_langs
-            .first()
-            .map(|s| s.as_str())
-            .unwrap_or("auto");
+        // Multi-source handling: a single explicit source language is sent as-is;
+        // multiple languages (or "auto"/empty) are sent as "auto" so the provider
+        // detects the source per text. The local LanguageFilter already gated
+        // which texts reach here based on the full source_langs set.
+        let source_langs = self.project_config.get_source_langs();
+        let source_lang_owned =
+            if source_langs.len() == 1 && !source_langs[0].eq_ignore_ascii_case("auto") {
+                source_langs[0].clone()
+            } else {
+                "auto".to_string()
+            };
+        let source_lang = source_lang_owned.as_str();
 
         let batch_result = self.translator.translate_batch_with_result(
             &texts,

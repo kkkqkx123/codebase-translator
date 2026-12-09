@@ -56,8 +56,16 @@ fn srt_subtitle_extracted() {
         .expect("parse srt");
 
     let texts: Vec<String> = units.iter().map(|u| u.content.clone()).collect();
-    assert!(texts.iter().any(|t| t.contains("字幕一")), "texts={:?}", texts);
-    assert!(texts.iter().any(|t| t.contains("字幕二")), "texts={:?}", texts);
+    assert!(
+        texts.iter().any(|t| t.contains("字幕一")),
+        "texts={:?}",
+        texts
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("字幕二")),
+        "texts={:?}",
+        texts
+    );
     assert!(
         !texts.iter().any(|t| t.contains("-->")),
         "timeline leaked: {:?}",
@@ -102,7 +110,11 @@ fn markdown_body_extracted_by_upstream() {
         .expect("parse markdown");
 
     let texts: Vec<String> = units.iter().map(|u| u.content.clone()).collect();
-    assert!(texts.iter().any(|t| t.contains("标题")), "texts={:?}", texts);
+    assert!(
+        texts.iter().any(|t| t.contains("标题")),
+        "texts={:?}",
+        texts
+    );
     assert!(
         texts.iter().any(|t| t.contains("这是段落")),
         "texts={:?}",

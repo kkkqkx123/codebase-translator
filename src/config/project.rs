@@ -37,82 +37,51 @@ pub struct ProjectConfig {
     pub extraction: ExtractionConfig,
     /// Logging settings (optional, overrides global config)
     #[serde(default)]
-    pub logging: Option<LoggingConfig>,
+    pub logging: Option<LoggingConfigPatch>,
+}
+
+/// Patch of logging settings coming from a project config file.
+///
+/// All fields are optional so that only explicitly provided values override the
+/// global logging configuration. This replaces the previous "non-default value"
+/// heuristic and makes it possible to explicitly set a field back to its default
+/// value from a project config.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LoggingConfigPatch {
+    #[serde(default)]
+    pub level: Option<String>,
+    #[serde(default)]
+    pub output: Option<String>,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub format: Option<String>,
+    #[serde(default)]
+    pub span_events: Option<bool>,
+}
+
+impl LoggingConfigPatch {
+    /// Apply the patch onto a logging configuration, overriding only set fields.
+    pub fn apply(&self, base: &mut LoggingConfig) {
+        if let Some(v) = &self.level {
+            base.level = v.clone();
+        }
+        if let Some(v) = &self.output {
+            base.output = v.clone();
+        }
+        if let Some(v) = &self.format {
+            base.format = v.clone();
+        }
+        if let Some(v) = &self.file {
+            base.file = Some(v.clone());
+        }
+        if let Some(v) = self.span_events {
+            base.span_events = v;
+        }
+    }
 }
 
 impl ProjectConfig {
-    /// Merge another configuration into this one
-    pub fn merge(&mut self, other: ProjectConfig) {
-        debug!("Merging project configuration");
-        if !other.translate.source_langs.is_empty() {
-            self.translate.source_langs = other.translate.source_langs;
-        }
-        if !other.translate.target_lang.is_empty() {
-            self.translate.target_lang = other.translate.target_lang;
-        }
-        if !other.include.patterns.is_empty() {
-            self.include.patterns = other.include.patterns;
-        }
-        if !other.exclude.patterns.is_empty() {
-            self.exclude.patterns = other.exclude.patterns;
-        }
-        self.exclude.follow_symlinks = other.exclude.follow_symlinks;
-        if !other.filter.exclude_keywords.is_empty() {
-            self.filter.exclude_keywords = other.filter.exclude_keywords;
-        }
-        if !other.filter.exclude_patterns.is_empty() {
-            self.filter.exclude_patterns = other.filter.exclude_patterns;
-        }
-        if !other.filter.include_patterns.is_empty() {
-            self.filter.include_patterns = other.filter.include_patterns;
-        }
-        if other.filter.max_length > 0 {
-            self.filter.max_length = other.filter.max_length;
-        }
-        self.filter.allow_placeholders = other.filter.allow_placeholders;
-        self.filter.detect_code_patterns = other.filter.detect_code_patterns;
-        if !other.filter.extract_languages.is_empty() {
-            self.filter.extract_languages = other.filter.extract_languages;
-        }
-        if !other.cache.directory.is_empty() {
-            self.cache.directory = other.cache.directory;
-        }
-        if !other.cache.format.is_empty() {
-            self.cache.format = other.cache.format;
-        }
-        if other.writer.preview_only {
-            self.writer.preview_only = other.writer.preview_only;
-        }
-        if other.writer.backup {
-            self.writer.backup = other.writer.backup;
-        }
-        if other.writer.backup_dir.is_some() {
-            self.writer.backup_dir = other.writer.backup_dir;
-        }
-        if !other.encoding.detect_encodings.is_empty() {
-            self.encoding.detect_encodings = other.encoding.detect_encodings;
-        }
-        if other.encoding.min_confidence > 0.0 {
-            self.encoding.min_confidence = other.encoding.min_confidence;
-        }
-        self.encoding.convert_to_utf8 = other.encoding.convert_to_utf8;
-        if other.limits.max_file_size > 0 {
-            self.limits.max_file_size = other.limits.max_file_size;
-        }
-        self.extraction.comments = other.extraction.comments;
-        self.extraction.doc_strings = other.extraction.doc_strings;
-        self.extraction.string_literals = other.extraction.string_literals;
-        self.extraction.markdown_text = other.extraction.markdown_text;
-        self.extraction.html_tag_text = other.extraction.html_tag_text;
-        self.extraction.config_values = other.extraction.config_values;
-        self.extraction.doc_format_text = other.extraction.doc_format_text;
-        if !other.extraction.custom_patterns.is_empty() {
-            self.extraction.custom_patterns = other.extraction.custom_patterns;
-        }
-
-        debug!("Project configuration merged successfully");
-    }
-
     /// Validate the project configuration
     pub fn validate(&mut self) -> Result<(), String> {
         // Normalize language codes before validation
@@ -132,6 +101,35 @@ impl ProjectConfig {
         if self.translate.target_lang == "auto" {
             return Err("target language cannot be auto".to_string());
         }
+
+        // Validate glob patterns so that a typo does not get silently ignored
+        // later during scanning.
+        for pattern in &self.include.patterns {
+            if let Err(e) = globset::Glob::new(pattern) {
+                return Err(format!("invalid include glob '{}': {}", pattern, e));
+            }
+        }
+        for pattern in &self.exclude.patterns {
+            if let Err(e) = globset::Glob::new(pattern) {
+                return Err(format!("invalid exclude glob '{}': {}", pattern, e));
+            }
+        }
+
+        // Validate regex-based filters.
+        let check_regexes = |field: &str, patterns: &[String]| -> Result<(), String> {
+            for p in patterns {
+                regex::Regex::new(p)
+                    .map_err(|e| format!("invalid regex in {}: '{}': {}", field, p, e))?;
+            }
+            Ok(())
+        };
+        check_regexes("filter.exclude_patterns", &self.filter.exclude_patterns)?;
+        check_regexes("filter.include_patterns", &self.filter.include_patterns)?;
+        check_regexes(
+            "filter.placeholder_patterns",
+            &self.filter.placeholder_patterns,
+        )?;
+        check_regexes("filter.code_patterns", &self.filter.code_patterns)?;
 
         debug!("Project configuration validated successfully");
         Ok(())
@@ -821,46 +819,6 @@ mod tests {
     }
 
     #[test]
-    fn test_merge_project_config() {
-        let mut base = ProjectConfig::default();
-        base.translate.target_lang = "en".to_string();
-        base.translate.source_langs = vec!["AUTO".to_string()];
-
-        let other = ProjectConfig {
-            translate: TranslateConfig {
-                source_langs: vec!["ZH".to_string()],
-                target_lang: "zh".to_string(),
-                provider: ProviderType::LLM,
-                batch_size: 100,
-                concurrency: 10,
-            },
-            include: IncludeConfig {
-                patterns: vec!["**/*.rs".to_string()],
-            },
-            exclude: ExcludeConfig {
-                patterns: vec!["vendor/**".to_string()],
-                respect_gitignore: true,
-                gitignore_patterns: Vec::new(),
-                follow_symlinks: false,
-            },
-            filter: FilterConfig::default(),
-            cache: CacheConfig::default(),
-            writer: WriterConfig::default(),
-            encoding: EncodingConfig::default(),
-            limits: LimitsConfig::default(),
-            extraction: ExtractionConfig::default(),
-            logging: None,
-        };
-
-        base.merge(other);
-
-        assert_eq!(base.translate.target_lang, "zh");
-        assert_eq!(base.translate.source_langs, vec!["ZH"]);
-        assert_eq!(base.include.patterns, vec!["**/*.rs"]);
-        assert_eq!(base.exclude.patterns, vec!["vendor/**"]);
-    }
-
-    #[test]
     fn test_validate_project_config() {
         let mut config = ProjectConfig::default();
         assert!(config.validate().is_ok());
@@ -947,5 +905,36 @@ mod tests {
         assert!(patterns.contains(&"node_modules/**".to_string()));
         // Built-in patterns are appended exactly once (deduplicated).
         assert_eq!(patterns.iter().filter(|p| *p == "vendor/**").count(), 1);
+    }
+
+    #[test]
+    fn test_validate_rejects_invalid_glob() {
+        let mut config = ProjectConfig::default();
+        config.include.patterns = vec!["[".to_string()];
+        let err = config.validate().unwrap_err();
+        assert!(err.contains("invalid include glob"), "got: {}", err);
+    }
+
+    #[test]
+    fn test_validate_rejects_invalid_regex() {
+        let mut config = ProjectConfig::default();
+        config.filter.exclude_patterns = vec!["(".to_string()];
+        let err = config.validate().unwrap_err();
+        assert!(err.contains("invalid regex"), "got: {}", err);
+    }
+
+    #[test]
+    fn test_logging_patch_overrides_default_value() {
+        let mut base = LoggingConfig {
+            level: "debug".to_string(),
+            ..Default::default()
+        };
+        let patch = LoggingConfigPatch {
+            level: Some("info".to_string()),
+            ..Default::default()
+        };
+        patch.apply(&mut base);
+        // Explicitly setting a value back to the default must work now.
+        assert_eq!(base.level, "info");
     }
 }

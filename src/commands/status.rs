@@ -4,7 +4,7 @@ use tracing::info;
 use crate::{
     config::{global::GlobalConfig, project::ProjectConfig},
     core::error::Result,
-    translator::{create_llm_multi_provider_translator, ProviderType, TranslatorImpl},
+    translator::{create_llm_multi_provider_translator, resolve_provider_names, TranslatorImpl},
 };
 
 use super::Command;
@@ -38,18 +38,22 @@ fn show_status(
         "  Source Languages: {:?}",
         project_config.translate.source_langs
     );
-    info!("  Provider: {:?}", project_config.translate.provider);
+    info!(
+        "  Project Provider (fallback): {:?}",
+        project_config.translate.provider
+    );
+
+    // Effective providers are the single source of truth used at runtime.
+    let providers = resolve_provider_names(global_config, project_config);
+    info!("  Effective Providers: {:?}", providers);
     info!("");
 
-    match project_config.translate.provider {
-        ProviderType::DeepLX => {
-            show_deeplx_status(global_config, detailed)?;
-        }
-        ProviderType::LLM => {
-            show_llm_status(global_config, detailed)?;
-        }
-        ProviderType::Tencent => {
-            show_tencent_status(global_config, detailed)?;
+    for provider in &providers {
+        match provider.to_lowercase().as_str() {
+            "deeplx" => show_deeplx_status(global_config, detailed)?,
+            "llm" => show_llm_status(global_config, detailed)?,
+            "tencent" => show_tencent_status(global_config, detailed)?,
+            other => info!("  Unknown provider: {}", other),
         }
     }
 

@@ -107,6 +107,15 @@ impl ParserFactory {
             "Creating parser coordinator"
         );
 
+        // Align the scanner's per-region maximum length with the configured
+        // filter length so long comments / doc blocks are not dropped during
+        // scanning (previously hard-coded to 10000).
+        let max_content_length = if project_config.filter.max_length > 0 {
+            project_config.filter.max_length
+        } else {
+            100000
+        };
+
         let parser_config = ParserConfig {
             extract_comments: project_config.extraction.comments,
             extract_docstrings: project_config.extraction.doc_strings,
@@ -115,7 +124,7 @@ impl ParserFactory {
             // comments (e.g. "// 中") are still extracted. Pure-ASCII noise is
             // filtered later by LanguageFilter/ContentFilter.
             min_content_length: 1,
-            max_content_length: 10000,
+            max_content_length,
             trim_content: true,
         };
 
