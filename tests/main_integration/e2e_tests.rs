@@ -133,7 +133,7 @@ fn test_load_project_config() {
 fn test_load_global_config() {
     let project_root = get_project_root();
     let global_config_paths = vec![
-        project_root.join("translator.toml"),
+        project_root.join("tests/main_integration/fixtures/translator.toml"),
         project_root.join("bin").join("translator.toml"),
     ];
 
@@ -186,7 +186,7 @@ fn test_e2e_translation_rust_file() {
     fs::copy(&fixture_config, &config_path).expect("Failed to copy config");
 
     let project_root = get_project_root();
-    let global_config_path = project_root.join("translator.toml");
+    let global_config_path = project_root.join("tests/main_integration/fixtures/translator.toml");
 
     if !global_config_path.exists() {
         println!("Skipping test: global config not found");
@@ -294,7 +294,7 @@ fn test_e2e_translation_python_file() {
     fs::copy(&fixture_config, &config_path).expect("Failed to copy config");
 
     let project_root = get_project_root();
-    let global_config_path = project_root.join("translator.toml");
+    let global_config_path = project_root.join("tests/main_integration/fixtures/translator.toml");
 
     if !global_config_path.exists() {
         println!("Skipping test: global config not found");
@@ -402,7 +402,7 @@ fn test_e2e_translation_javascript_file() {
     fs::copy(&fixture_config, &config_path).expect("Failed to copy config");
 
     let project_root = get_project_root();
-    let global_config_path = project_root.join("translator.toml");
+    let global_config_path = project_root.join("tests/main_integration/fixtures/translator.toml");
 
     if !global_config_path.exists() {
         println!("Skipping test: global config not found");
@@ -510,7 +510,7 @@ fn test_e2e_translation_markdown_file() {
     fs::copy(&fixture_config, &config_path).expect("Failed to copy config");
 
     let project_root = get_project_root();
-    let global_config_path = project_root.join("translator.toml");
+    let global_config_path = project_root.join("tests/main_integration/fixtures/translator.toml");
 
     if !global_config_path.exists() {
         println!("Skipping test: global config not found");
@@ -618,7 +618,7 @@ fn test_e2e_translation_multiple_files() {
     fs::copy(&fixture_config, &config_path).expect("Failed to copy config");
 
     let project_root = get_project_root();
-    let global_config_path = project_root.join("translator.toml");
+    let global_config_path = project_root.join("tests/main_integration/fixtures/translator.toml");
 
     if !global_config_path.exists() {
         println!("Skipping test: global config not found");
@@ -728,7 +728,7 @@ fn test_e2e_translation_with_cache() {
     fs::copy(&fixture_config, &config_path).expect("Failed to copy config");
 
     let project_root = get_project_root();
-    let global_config_path = project_root.join("translator.toml");
+    let global_config_path = project_root.join("tests/main_integration/fixtures/translator.toml");
 
     if !global_config_path.exists() {
         println!("Skipping test: global config not found");

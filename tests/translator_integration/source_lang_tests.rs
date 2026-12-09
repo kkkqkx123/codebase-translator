@@ -130,6 +130,8 @@ async fn test_batch_translator_propagates_source_lang() {
             batch_size: 50,
             rate_limit: 10,
             limit_policy: Some(LimitPolicy::default()),
+            failure_threshold: 3,
+            health_check_enabled: true,
         },
     );
 

@@ -125,6 +125,10 @@ pub struct BatchOptions {
     pub limit_policy: Option<LimitPolicy>,
     /// Batch size for translation API calls
     pub batch_size: usize,
+    /// Whether provider health tracking is enabled
+    pub health_check_enabled: bool,
+    /// Failure count before a provider is marked unhealthy
+    pub failure_threshold: u32,
 }
 
 impl Default for BatchOptions {
@@ -135,6 +139,8 @@ impl Default for BatchOptions {
             max_retries: 3,
             limit_policy: None,
             batch_size: 50,
+            health_check_enabled: true,
+            failure_threshold: 3,
         }
     }
 }
@@ -200,6 +206,8 @@ pub struct TencentConfig {
     pub secret_key: String,
     /// Region
     pub region: String,
+    /// API endpoint host (default: tmt.tencentcloudapi.com)
+    pub endpoint: String,
     /// Project ID
     pub project_id: i64,
     /// Proxy URL

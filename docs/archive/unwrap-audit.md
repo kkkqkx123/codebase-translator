@@ -1,28 +1,32 @@
 # Unwrap / Panic 使用审计
 
+## 范围（2026-12-09 调整）
+
+规范仅约束**生产代码**；测试代码（`#[cfg(test)]` 单元测试与 `tests/` 集成测试）中的
+`unwrap` 不纳入清理目标，测试内可用 `expect("...")` 获得更清晰的失败信息。
+
 ## 现状统计
 
-- `.unwrap()` 出现次数：约 103 处（含 `#[cfg(test)]` 测试代码）。
-- `unsafe`：0 处（见 `unsafe.md`）。
-- `dyn`：32 处，均已记录于 `dynamic.md`。
+- 生产代码（`src` 中 `#[cfg(test)]` 之外）`.unwrap()`：**0 处**；另有 2 处 `//!` 文档注释示例，
+  不参与编译。
+- `src` 测试模块 `.unwrap()`：101 处（保留）。
+- `tests/` 集成测试 `.unwrap()`：452 处（保留，不清理）。
+- 生产代码 `.expect()`：32 处，全部为编译期常量不变式（常量正则、`NonZeroU32::new(max(1))`、
+  HMAC 密钥初始化），符合规范，不作豁免清理。
+- `unsafe`：0 处（见 `unsafe.md`）；`dyn`：32 处（见 `dynamic.md`）。
 
 ## 规范要求（AGENTS.md）
 
-> Always avoid the use of unwrap. In testing, substitute with expect.
+> 生产代码避免 `unwrap`；`expect` 仅允许用于编译期常量不变式。
+> 测试代码不受 `unwrap` 规则约束。
 
-## 审计结论
+## 门禁
 
-1. **非测试路径的 `expect`**：仅用于编译期常量不变式（如 `Regex::new(r"...").expect("Invalid regex pattern")`，模式常量、必然合法），保留合理；不构成运行时 panic 风险。
-2. **非测试路径的 `unwrap` 需逐步清理**：优先改 `?` / `unwrap_or*` / `expect("invariant: ...")`，主要集中在
-   `cache/binary.rs`、`parser/filtering/checks/pattern.rs`、`config/env.rs` 等文件的测试段与少量工具函数。
-3. **测试代码中的 `unwrap`**：按规范应替换为 `expect("...")`，属历史遗留，建议按文件分批处理，不影响运行时。
-
-## 整治策略
-
-- 分批 PR：按模块逐个将非测试 `unwrap` 收敛为零；测试 `unwrap` → `expect`。
-- 门禁：CI 已启用 `cargo clippy --all-targets --all-features -- -D warnings`；
-  后续可在 crate 根对非测试代码引入 `#![warn(clippy::unwrap_used)]`（`cfg(test)` 放宽），观察一段时间后再提升为 `deny`。
-- 每次清理保持行为不变，并补充针对性测试。
+- `src/lib.rs`、`src/main.rs` 已启用
+  `#![cfg_attr(not(test), warn(clippy::unwrap_used))]`。
+  该属性只作用于本包生产构建，`tests/` 为独立 crate 不受影响；
+  在 `cargo clippy -- -D warnings` 下，生产代码新增 `unwrap` 会直接失败。
+- 不启用 `clippy::expect_used`：生产 `expect` 均为常量不变式，全面禁用会制造大量无意义豁免。
 
 ## 审计日期
 

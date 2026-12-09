@@ -25,16 +25,24 @@ struct TranslatorEntry {
     name: String,
     healthy: AtomicU64,
     failure_count: AtomicU64,
+    failure_threshold: u32,
+    health_check_enabled: bool,
 }
 
 impl TranslatorEntry {
-    fn new(translator: Arc<TranslatorImpl>) -> Self {
+    fn new(
+        translator: Arc<TranslatorImpl>,
+        failure_threshold: u32,
+        health_check_enabled: bool,
+    ) -> Self {
         let name = translator.name().to_string();
         Self {
             translator,
             name,
             healthy: AtomicU64::new(1),
             failure_count: AtomicU64::new(0),
+            failure_threshold: failure_threshold.max(1),
+            health_check_enabled,
         }
     }
 
@@ -53,7 +61,7 @@ impl TranslatorEntry {
 
     fn increment_failure(&self) {
         let count = self.failure_count.fetch_add(1, Ordering::Relaxed) + 1;
-        if count >= 3 {
+        if self.health_check_enabled && count >= u64::from(self.failure_threshold) {
             self.mark_unhealthy();
         }
     }
@@ -164,8 +172,16 @@ impl BatchTranslator {
 
         let semaphore = Arc::new(Semaphore::new(options.workers.max(1)));
 
-        let translator_entries: Vec<TranslatorEntry> =
-            translators.into_iter().map(TranslatorEntry::new).collect();
+        let translator_entries: Vec<TranslatorEntry> = translators
+            .into_iter()
+            .map(|translator| {
+                TranslatorEntry::new(
+                    translator,
+                    options.failure_threshold,
+                    options.health_check_enabled,
+                )
+            })
+            .collect();
 
         info!(
             translator_count = translator_entries.len(),

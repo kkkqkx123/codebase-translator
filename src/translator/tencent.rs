@@ -14,12 +14,25 @@ use crate::reporter::Reporter;
 use crate::translator::common::{TencentConfig, TranslateResponse};
 use crate::translator::Translator;
 
-const API_HOST: &str = "tmt.tencentcloudapi.com";
-const API_URL: &str = "https://tmt.tencentcloudapi.com";
+const DEFAULT_API_HOST: &str = "tmt.tencentcloudapi.com";
 const VERSION: &str = "2018-03-21";
 const ACTION: &str = "TextTranslate";
 const SERVICE: &str = "tmt";
 const ALGORITHM: &str = "TC3-HMAC-SHA256";
+
+/// Normalize a user-provided endpoint to a bare host.
+fn normalize_endpoint(endpoint: &str) -> String {
+    let trimmed = endpoint.trim();
+    let host = trimmed
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/');
+    if host.is_empty() {
+        DEFAULT_API_HOST.to_string()
+    } else {
+        host.to_string()
+    }
+}
 
 /// Tencent translate request
 #[derive(Debug, Serialize)]
@@ -88,7 +101,7 @@ impl std::fmt::Debug for TencentTranslator {
 
 impl TencentTranslator {
     /// Create a new Tencent translator
-    pub fn new(config: TencentConfig) -> Result<Self> {
+    pub fn new(mut config: TencentConfig) -> Result<Self> {
         if config.secret_id.is_empty() {
             return Err(TranslateError::Config(
                 "secret_id is required for Tencent translator".to_string(),
@@ -99,6 +112,8 @@ impl TencentTranslator {
                 "secret_key is required for Tencent translator".to_string(),
             ));
         }
+
+        config.endpoint = normalize_endpoint(&config.endpoint);
 
         let timeout = Duration::from_secs(config.timeout.clamp(1, 300));
 
@@ -128,6 +143,7 @@ impl TencentTranslator {
             .map_err(|e| TranslateError::Http(e.to_string()))?;
 
         info!("Tencent translator created with region: {}", config.region);
+        info!(endpoint = %config.endpoint, "Tencent API endpoint");
 
         Ok(Self {
             client,
@@ -144,7 +160,7 @@ impl TencentTranslator {
         // Build canonical request
         let canonical_request = format!(
             "POST\n/\n\ncontent-type:application/json; charset=utf-8\nhost:{}\nx-tc-action:{}\n\ncontent-type;host;x-tc-action\n{}",
-            API_HOST,
+            self.config.endpoint,
             ACTION.to_lowercase(),
             Self::sha256_hex(payload)
         );
@@ -272,12 +288,13 @@ impl TencentTranslator {
             timestamp, ACTION
         );
 
+        let api_url = format!("https://{}", self.config.endpoint);
         let result = async {
             let response = self
                 .client
-                .post(API_URL)
+                .post(&api_url)
                 .header("Content-Type", "application/json; charset=utf-8")
-                .header("Host", API_HOST)
+                .header("Host", &self.config.endpoint)
                 .header("X-TC-Action", ACTION)
                 .header("X-TC-Version", VERSION)
                 .header("X-TC-Timestamp", timestamp.to_string())

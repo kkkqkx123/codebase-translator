@@ -34,6 +34,8 @@ fn test_config_to_batch_flow() {
         max_retries: 3,
         limit_policy: Some(codebase_translate::translator::LimitPolicy::default()),
         batch_size: 50,
+        failure_threshold: 3,
+        health_check_enabled: true,
     };
     let batch = create_batch_translator(vec![translator_arc], options);
 
@@ -101,6 +103,7 @@ fn test_all_providers_through_factory() {
             untranslated_text: vec![],
             term_repo_id_list: vec![],
             sent_repo_id_list: vec![],
+            endpoint: "tmt.tencentcloudapi.com".to_string(),
         }),
         ..Default::default()
     };
@@ -131,6 +134,7 @@ fn test_batch_translator_multiple_providers() {
             untranslated_text: vec![],
             term_repo_id_list: vec![],
             sent_repo_id_list: vec![],
+            endpoint: "tmt.tencentcloudapi.com".to_string(),
         }),
         ..Default::default()
     })
@@ -144,6 +148,8 @@ fn test_batch_translator_multiple_providers() {
         max_retries: 3,
         limit_policy: Some(codebase_translate::translator::LimitPolicy::default()),
         batch_size: 50,
+        failure_threshold: 3,
+        health_check_enabled: true,
     };
 
     let batch = create_batch_translator(translators, options);
@@ -186,6 +192,8 @@ fn test_batch_options_all_fields() {
             split_max_chars: 4000,
         }),
         batch_size: 100,
+        failure_threshold: 3,
+        health_check_enabled: true,
     };
 
     assert_eq!(options.rate_limit, 20);

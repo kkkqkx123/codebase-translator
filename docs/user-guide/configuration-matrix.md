@@ -20,7 +20,10 @@
 | `writer.preserve_formatting` | ✅ | 写回时是否统一到原文件行尾（默认 true） |
 | `encoding.*` / `convert_to_utf8` | ✅ | `workflow/builder.rs` / `file_processor.rs` |
 | `[limits] max_file_size`（项目） | ✅ | `file_processor.rs` 读取前按大小跳过 |
-| `[rate_limits]`（全局，旧名 `[limits]` 兼容） | ✅ | rate_limit / max_char_count / split_max_chars |
+| `[rate_limits]`（全局标准名；旧 `[limits]` 兼容） | ✅ | rate_limit / max_char_count / split_max_chars；`rate_limit=0` 表示不设全局上限 |
+| `llm.health_check.enabled` / `failure_threshold` | ✅ | `translator/batch.rs` 控制 provider 失败标记与阈值 |
+| `llm.health_check.interval` / `timeout` / `recovery_interval` | ⏸ 预留 | 暂无后台健康检查任务，配置保留但暂不生效 |
+| `tencent.endpoint` | ✅ | `translator/tencent.rs` 作为 API host 与签名 host |
 | `extraction.comments` / `doc_strings` / `string_literals` | ✅ | `parser/coordinator.rs` |
 | `extraction.markdown_text` / `html_tag_text` / `config_values` / `doc_format_text` | ✅ | `parser/coordinator.rs`（已纳入配置哈希，改动会失效缓存） |
 | `extraction.custom_patterns` / `state_machine_patterns` | ✅ | `parser/coordinator.rs`（已纳入配置哈希） |
@@ -43,7 +46,12 @@
 ## 三、已知限制
 
 1. **`source_langs` 多源**：多个源语言不做逐条语言分组翻译，而是统一以 `auto` 交给 Provider 自动识别；过滤层仍按多源全集决定"哪些文本送翻"。若某自建 LLM 不支持自动识别源语言，请配置单一源语言。
-2. **两处 `[limits]` 语义不同**：全局 `[limits]`（推荐新名 `[rate_limits]`）表示请求限流/分块；项目 `[limits]` 仅表示 `max_file_size`。二者分属不同配置文件，互不影响。
-3. **多 Provider 限流**：当前批次翻译共享一个全局限流器，`effective_rate_limit` 在各启用 Provider 与全局上限之间取较小值；多 Provider 负载均衡时整体速率会被最慢者约束（后续可演进为按 Provider 独立限流）。
-4. **仓库根示例文件**：`translator.toml` / `.translator.toml` 同时作为示例与集成测试 fixture，在仓库内直接运行工具时会作为真实配置被加载；正式使用请用 `init` 生成或指定 `--config`。
-5. **占位符展开**：配置中 `${VAR}` 支持任意变量名；裸 `$VAR` 仅支持全大写命名（避免误伤正则/字面量中的 `$foo`、`$5` 等）。推荐统一使用 `${VAR}`。
+2. **两处 `[limits]` 语义不同**：全局标准名为 `[rate_limits]`（旧 `[limits]` 仍兼容），
+   表示请求限流/分块；项目 `[limits]` 仅表示 `max_file_size`。二者分属不同配置文件，互不影响。
+3. **多 Provider 限流**：全局 `rate_limit=0`（默认）时不设全局上限，按启用 provider 的最大配额；
+   显式设置全局限额时取各 provider 与全局的最小值。真正按 Provider 独立限流仍为后续演进。
+4. **示例文件位置**：示例已迁移至 `examples/translator.toml.example` 与
+   `examples/.translator.toml.example`，仓库根不再保留，运行工具不会自加载；
+   测试使用 `tests/main_integration/fixtures/translator.toml`。
+5. **占位符展开**：配置中 `${VAR}` 支持任意变量名；裸 `$VAR` 仅支持全大写命名
+   （避免误伤正则/字面量中的 `$foo`、`$5` 等）。推荐统一使用 `${VAR}`。

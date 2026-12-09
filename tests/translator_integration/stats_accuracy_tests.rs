@@ -42,6 +42,8 @@ fn test_api_call_count_matches_batch_count() {
         max_retries: 1,
         limit_policy: None,
         batch_size: 2, // Small batch size
+        failure_threshold: 3,
+        health_check_enabled: true,
     };
     let _batch = BatchTranslator::new(vec![translator], options);
 

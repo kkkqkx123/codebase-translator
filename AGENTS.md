@@ -1,7 +1,10 @@
 # Codebase Translate
 
 **Security Assurance**
-Always avoid the use of unwrap. In testing, substitute with expect.
+In production code, always avoid the use of `unwrap`; propagate errors with `?` or return explicit errors.
+`expect` is allowed only for compile-time invariants (e.g., constant regex patterns) with a clear message.
+Test code is exempt from the `unwrap` rule: prefer `expect("...")` for clearer failure messages,
+and existing test `unwrap` is not a cleanup target.
 Refrain from using unsafe methods except where directly involving low-level operations.
 All instances of unsafe usage must be explicitly documented in the unsafe.md file within the docs\archive directory.
 

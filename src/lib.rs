@@ -3,6 +3,8 @@
 //! This crate provides functionality to automatically translate comments,
 //! documentation strings, and error messages within codebases.
 
+#![cfg_attr(not(test), warn(clippy::unwrap_used))]
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Global quiet mode flag - when true, suppress non-essential terminal output

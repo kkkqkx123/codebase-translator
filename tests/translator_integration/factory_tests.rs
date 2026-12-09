@@ -103,6 +103,7 @@ fn test_factory_creates_tencent_translator() {
             untranslated_text: vec![],
             term_repo_id_list: vec![],
             sent_repo_id_list: vec![],
+            endpoint: "tmt.tencentcloudapi.com".to_string(),
         }),
         ..Default::default()
     };
@@ -206,6 +207,7 @@ fn test_factory_all_provider_types() {
             untranslated_text: vec![],
             term_repo_id_list: vec![],
             sent_repo_id_list: vec![],
+            endpoint: "tmt.tencentcloudapi.com".to_string(),
         }),
         ..Default::default()
     };
@@ -272,6 +274,7 @@ fn test_translator_impl_from_config_tencent() {
             untranslated_text: vec![],
             term_repo_id_list: vec![],
             sent_repo_id_list: vec![],
+            endpoint: "tmt.tencentcloudapi.com".to_string(),
         }),
         ..Default::default()
     };

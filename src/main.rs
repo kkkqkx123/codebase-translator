@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), warn(clippy::unwrap_used))]
+
 use clap::{Parser as ClapParser, Subcommand};
 use std::path::Path;
 use tracing::info;

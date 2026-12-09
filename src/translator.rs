@@ -243,6 +243,7 @@ fn create_translator_config_for_provider(
                 secret_id: global_config.tencent.secret_id.clone().unwrap_or_default(),
                 secret_key: global_config.tencent.secret_key.clone().unwrap_or_default(),
                 region: global_config.tencent.region.clone(),
+                endpoint: global_config.tencent.endpoint.clone(),
                 project_id: global_config.tencent.project_id as i64,
                 proxy_url: global_config.tencent.proxy_url.clone(),
                 timeout: global_config.tencent.timeout,
@@ -278,6 +279,8 @@ fn create_batch_options(
             split_max_chars: global_config.limits.split_max_chars as usize,
         }),
         batch_size: project_config.translate.batch_size.max(1),
+        health_check_enabled: global_config.llm.health_check.enabled,
+        failure_threshold: global_config.llm.health_check.failure_threshold,
     }
 }
 
@@ -297,14 +300,20 @@ fn effective_max_retries(global_config: &GlobalConfig, project_config: &ProjectC
     retries.into_iter().filter(|r| *r > 0).max().unwrap_or(3)
 }
 
+/// Effective rate limit.
+///
+/// - When the global `[rate_limits].rate_limit` is explicitly set (> 0), keep the
+///   conservative minimum across the global cap and all enabled providers.
+/// - When it is unset (0, the default), follow the fastest enabled provider so a
+///   multi-provider pool is not throttled by its slowest member.
 fn effective_rate_limit(global_config: &GlobalConfig, project_config: &ProjectConfig) -> u32 {
-    let mut limits = Vec::new();
+    let mut provider_limits = Vec::new();
 
     for provider in resolve_provider_names(global_config, project_config) {
         match provider.to_lowercase().as_str() {
-            "deeplx" => limits.push(global_config.deeplx.rate_limit),
-            "tencent" => limits.push(global_config.tencent.rate_limit),
-            "llm" => limits.extend(
+            "deeplx" => provider_limits.push(global_config.deeplx.rate_limit),
+            "tencent" => provider_limits.push(global_config.tencent.rate_limit),
+            "llm" => provider_limits.extend(
                 global_config
                     .llm
                     .providers
@@ -315,13 +324,23 @@ fn effective_rate_limit(global_config: &GlobalConfig, project_config: &ProjectCo
         }
     }
 
-    limits.push(global_config.limits.rate_limit);
-
-    limits
+    let provider_limits: Vec<u32> = provider_limits
         .into_iter()
         .filter(|limit| *limit > 0)
-        .min()
-        .unwrap_or(10)
+        .collect();
+    let global_limit = global_config.limits.rate_limit;
+
+    if global_limit > 0 {
+        // Explicit global cap: remain conservative and never exceed the slowest
+        // configured provider or the cap itself.
+        let mut limits = provider_limits;
+        limits.push(global_limit);
+        limits.into_iter().min().unwrap_or(10)
+    } else {
+        // No explicit global cap: use the fastest enabled provider, falling back
+        // to 10 when nothing is configured.
+        provider_limits.into_iter().max().unwrap_or(10)
+    }
 }
 
 #[cfg(test)]
@@ -349,5 +368,43 @@ mod tests {
         let mut project = ProjectConfig::default();
         project.translate.provider = ProviderType::LLM;
         assert_eq!(resolve_provider_names(&global, &project), vec!["llm"]);
+    }
+
+    #[test]
+    fn test_effective_rate_limit_uses_fastest_provider_when_global_unset() {
+        let mut global = GlobalConfig {
+            enabled_providers: vec!["deeplx".to_string(), "tencent".to_string()],
+            ..Default::default()
+        };
+        global.limits.rate_limit = 0;
+        global.deeplx.rate_limit = 10;
+        global.tencent.rate_limit = 40;
+
+        assert_eq!(effective_rate_limit(&global, &ProjectConfig::default()), 40);
+    }
+
+    #[test]
+    fn test_effective_rate_limit_respects_explicit_global_cap() {
+        let mut global = GlobalConfig {
+            enabled_providers: vec!["deeplx".to_string(), "tencent".to_string()],
+            ..Default::default()
+        };
+        global.limits.rate_limit = 5;
+        global.deeplx.rate_limit = 10;
+        global.tencent.rate_limit = 40;
+
+        assert_eq!(effective_rate_limit(&global, &ProjectConfig::default()), 5);
+    }
+
+    #[test]
+    fn test_effective_rate_limit_falls_back_to_ten() {
+        let mut global = GlobalConfig {
+            enabled_providers: vec!["deeplx".to_string()],
+            ..Default::default()
+        };
+        global.limits.rate_limit = 0;
+        global.deeplx.rate_limit = 0;
+
+        assert_eq!(effective_rate_limit(&global, &ProjectConfig::default()), 10);
     }
 }

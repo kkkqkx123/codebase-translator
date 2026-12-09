@@ -68,6 +68,8 @@ fn test_batch_translator_custom_options() {
         max_retries: 2,
         limit_policy: Some(LimitPolicy::from_char_count(3000)),
         batch_size: 25,
+        failure_threshold: 3,
+        health_check_enabled: true,
     };
     let batch = BatchTranslator::new(vec![translator], options);
 
@@ -109,6 +111,8 @@ fn test_batch_options_custom() {
         max_retries: 5,
         limit_policy: Some(LimitPolicy::default()),
         batch_size: 100,
+        failure_threshold: 3,
+        health_check_enabled: true,
     };
     assert_eq!(options.rate_limit, 20);
     assert_eq!(options.workers, 10);
@@ -126,6 +130,8 @@ fn test_batch_options_clone() {
         max_retries: 4,
         limit_policy: Some(LimitPolicy::from_char_count(2000)),
         batch_size: 75,
+        failure_threshold: 3,
+        health_check_enabled: true,
     };
     let cloned = options.clone();
     assert_eq!(options.rate_limit, cloned.rate_limit);

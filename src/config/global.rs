@@ -29,9 +29,10 @@ pub struct GlobalConfig {
     pub logging: LoggingConfig,
     /// Global rate/limit configuration.
     ///
-    /// Accepts both `[limits]` (legacy) and `[rate_limits]` (preferred, since the
-    /// project-level `[limits]` section means max file size — different meaning).
-    #[serde(default, alias = "rate_limits")]
+    /// Preferred section name is `[rate_limits]`; the legacy `[limits]` name is
+    /// still accepted for backward compatibility. The project-level `[limits]`
+    /// section means max file size — a different meaning.
+    #[serde(default, rename = "rate_limits", alias = "limits")]
     pub limits: LimitConfig,
 }
 
@@ -874,8 +875,8 @@ fn default_true() -> bool {
 /// Global limits configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LimitConfig {
-    /// Rate limit (requests per second)
-    #[serde(default = "default_rate_limit")]
+    /// Rate limit (requests per second); 0 means "no explicit global cap"
+    #[serde(default = "default_global_rate_limit")]
     pub rate_limit: u32,
     /// Maximum character count per request
     #[serde(default)]
@@ -888,11 +889,17 @@ pub struct LimitConfig {
 impl Default for LimitConfig {
     fn default() -> Self {
         Self {
-            rate_limit: default_rate_limit(),
+            rate_limit: default_global_rate_limit(),
             max_char_count: 0,
             split_max_chars: default_split_max_chars(),
         }
     }
+}
+
+/// Default global rate limit: 0 means no explicit global cap, so the effective
+/// rate follows the fastest enabled provider (see `effective_rate_limit`).
+fn default_global_rate_limit() -> u32 {
+    0
 }
 
 fn default_split_max_chars() -> u32 {
@@ -1510,5 +1517,26 @@ mod tests {
 
         let result = config.validate();
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_limits_accepts_legacy_and_preferred_section_names() {
+        let legacy: GlobalConfig =
+            toml::from_str("[limits]\nrate_limit = 7\n").expect("legacy [limits] should parse");
+        let preferred: GlobalConfig =
+            toml::from_str("[rate_limits]\nrate_limit = 7\n").expect("[rate_limits] should parse");
+
+        assert_eq!(legacy.limits.rate_limit, 7);
+        assert_eq!(preferred.limits.rate_limit, 7);
+
+        let serialized = toml::to_string(&preferred).expect("serialize global config");
+        assert!(serialized.contains("[rate_limits]"));
+        assert!(!serialized.contains("[limits]"));
+    }
+
+    #[test]
+    fn test_global_rate_limit_defaults_to_unset() {
+        let config = GlobalConfig::default();
+        assert_eq!(config.limits.rate_limit, 0);
     }
 }

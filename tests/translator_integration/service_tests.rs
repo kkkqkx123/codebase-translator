@@ -80,6 +80,7 @@ fn test_translation_service_creation_tencent() {
             untranslated_text: vec![],
             term_repo_id_list: vec![],
             sent_repo_id_list: vec![],
+            endpoint: "tmt.tencentcloudapi.com".to_string(),
         }),
         ..Default::default()
     };
@@ -132,6 +133,8 @@ fn test_batch_translation_service_custom_options() {
         max_retries: 2,
         limit_policy: Some(codebase_translate::translator::LimitPolicy::from_char_count(2000)),
         batch_size: 50,
+        failure_threshold: 3,
+        health_check_enabled: true,
     };
     let result = BatchTranslationService::new(vec![translator], options);
 
@@ -200,6 +203,7 @@ fn test_translation_service_all_providers() {
             untranslated_text: vec![],
             term_repo_id_list: vec![],
             sent_repo_id_list: vec![],
+            endpoint: "tmt.tencentcloudapi.com".to_string(),
         }),
         ..Default::default()
     };

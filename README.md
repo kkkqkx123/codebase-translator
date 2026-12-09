@@ -153,11 +153,39 @@ translator clean [OPTIONS]
 - `--all`: 清理缓存和备份文件
 - `--older-than <DAYS>`: 只清理超过 N 天的文件
 
+### status
+
+查看翻译服务状态与当前生效的 Provider。
+
+```bash
+translator status [OPTIONS]
+```
+
+**选项**:
+- `--detailed`: 显示各 Provider 的详细信息
+
+### detect
+
+检测文件中包含的目标语言脚本（cjk / cyrillic / latin / arabic / hebrew / greek）。
+
+```bash
+translator detect <PATH> [OPTIONS]
+```
+
+**选项**:
+- `--language, -l <SCRIPT>`: 目标脚本类型
+- `--output, -o <FILE>`: 输出报告到文件（默认 stdout）
+- `--verbose`: 输出逐行明细
+- `--include <PATTERN>`: 包含模式（可重复；未指定时回退项目配置）
+- `--exclude <PATTERN>`: 排除模式（可重复；未指定时回退项目配置）
+- `--respect-gitignore <BOOL>`: 是否遵循 `.gitignore`（默认 true）
+
 ## 配置
 
 ### 全局配置文件
 
 全局配置文件（`translator.toml`）包含 API 设置和提供商配置。
+仓库内的完整示例位于 `examples/translator.toml.example` 与 `examples/.translator.toml.example`。
 
 **搜索路径（按优先级）**:
 1. `--global-config` 命令行选项指定的目录
@@ -181,9 +209,10 @@ max_retries = 3
 
 # LLM 配置
 [llm.health_check]
-enabled = true
-interval = 30
-timeout = 5
+enabled = true               # 是否启用 provider 失败标记
+failure_threshold = 3        # 连续失败次数达到后标记不健康
+interval = 30                # 预留：定期健康检查暂未实现
+timeout = 5                  # 预留：健康检查超时暂未实现
 
 [[llm.providers]]
 id = "silicon"
@@ -200,8 +229,15 @@ rate_limit = 40
 secret_id = "${TENCENT_SECRET_ID}"
 secret_key = "${TENCENT_SECRET_KEY}"
 region = "ap-guangzhou"
+endpoint = "tmt.tencentcloudapi.com"
 rate_limit = 5
 max_retries = 3
+
+# 全局限流（0 表示不设全局上限，按 provider 配额）
+[rate_limits]
+rate_limit = 0
+max_char_count = 5000
+split_max_chars = 1000
 
 # 日志配置
 [logging]

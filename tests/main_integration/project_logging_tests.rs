@@ -99,7 +99,7 @@ fn test_config_with_project_logging() {
     output.push_str("===============================\n\n");
 
     let project_root = get_project_root();
-    let global_config_path = project_root.join("translator.toml");
+    let global_config_path = project_root.join("tests/main_integration/fixtures/translator.toml");
 
     if !global_config_path.exists() {
         output.push_str("Skipping test: global config not found\n");
