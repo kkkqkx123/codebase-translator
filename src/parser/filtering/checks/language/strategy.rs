@@ -7,15 +7,6 @@
 
 use super::script::Script;
 
-/// Detection strategy trait
-pub trait DetectionStrategy {
-    /// Detect the primary script of the text
-    fn detect_script(&self, text: &str) -> Script;
-
-    /// Check if text contains meaningful characters (not just symbols)
-    fn has_meaningful_content(&self, text: &str) -> bool;
-}
-
 /// Quick detector - only checks first 32 characters
 ///
 /// This is the fastest detection method, suitable for filtering decisions.

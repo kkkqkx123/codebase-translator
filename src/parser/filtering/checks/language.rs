@@ -22,7 +22,7 @@ mod strategy;
 pub use detector::{LanguageDetector, LanguageInfo};
 pub use language_only::LanguageOnlyFilter;
 pub use script::Script;
-pub use strategy::{DetectionStrategy, QuickDetector, SampledDetector};
+pub use strategy::{QuickDetector, SampledDetector};
 
 use crate::parser::filtering::traits::Filter;
 use tracing::debug;

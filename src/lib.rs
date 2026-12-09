@@ -59,11 +59,9 @@ pub use core::models::{File, FileEntry, LanguageInfo, NodeType, Position, Transl
 // Re-export types from cache module
 pub use cache::{CacheEntry, CacheStats, DirectoryCache};
 pub use encoding::{Detector, Encoder, EncodingResult, EncodingType};
-pub use parser::Parser;
 pub use reporter::Reporter;
 pub use scanner::Scanner;
 pub use translator::{ProviderType, Translator};
-pub use writer::r#trait::{AsyncWriter, Writer};
 
 // Re-export workflow types
 pub use workflow::{

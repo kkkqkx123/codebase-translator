@@ -10,7 +10,6 @@ pub mod concurrent;
 pub mod core;
 pub mod file;
 pub mod format;
-pub mod r#trait;
 
 pub use concurrent::{ConcurrentWriteStats, ConcurrentWriter, WriteResult};
 pub use file::{FileWriter, WriterConfig};

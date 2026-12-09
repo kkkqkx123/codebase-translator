@@ -61,9 +61,6 @@ pub mod regex;
 // Character-based text scanner
 pub mod scanner;
 
-// Re-export from core (traits and types)
-pub use core::{ExtractionConfig, FunctionCategory, LanguageFunctionPatterns, Parser};
-
 // Re-export from filtering
 pub use filtering::{
     from_project_config, from_project_config_with_translator, ContentFilter, FilterConfig,

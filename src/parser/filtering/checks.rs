@@ -19,5 +19,5 @@ pub use pattern::PatternFilter;
 
 // Re-export language detection types for advanced usage
 pub use language::{
-    DetectionStrategy, LanguageDetector, LanguageInfo, QuickDetector, SampledDetector, Script,
+    LanguageDetector, LanguageInfo, QuickDetector, SampledDetector, Script,
 };
