@@ -14,7 +14,7 @@ fn test_binary_cache_local_mode() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -48,7 +48,7 @@ fn test_binary_cache_global_mode() {
         enabled: true,
         mode: CacheMode::Global,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -88,14 +88,14 @@ fn test_binary_cache_local_mode_isolation() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let config2 = CacheConfig {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache1 = BinaryCache::new(config1, temp_dir1.path()).unwrap();
@@ -138,14 +138,14 @@ fn test_binary_cache_global_mode_isolation() {
         enabled: true,
         mode: CacheMode::Global,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let config2 = CacheConfig {
         enabled: true,
         mode: CacheMode::Global,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache1 = BinaryCache::new(config1, temp_dir1.path()).unwrap();
@@ -186,7 +186,7 @@ fn test_binary_cache_mode_persistence() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache1 = BinaryCache::new(config.clone(), temp_dir.path()).unwrap();
@@ -225,7 +225,7 @@ fn test_binary_cache_custom_directory() {
         enabled: true,
         mode: CacheMode::Local,
         directory: custom_dir.to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -259,7 +259,7 @@ fn test_binary_cache_mode_disabled() {
         enabled: false,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();

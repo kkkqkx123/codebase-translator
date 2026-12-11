@@ -75,7 +75,7 @@ mod tests {
             enabled: true,
             mode: CacheMode::Local,
             directory: ".translator".to_string(),
-            format: "binary".to_string(),
+            ..CacheConfig::default()
         };
 
         let cache = DirectoryCache::new(config, temp_dir.path()).unwrap();
@@ -89,7 +89,7 @@ mod tests {
             enabled: true,
             mode: CacheMode::Local,
             directory: ".translator".to_string(),
-            format: "binary".to_string(),
+            ..CacheConfig::default()
         };
 
         let cache = DirectoryCache::new(config, temp_dir.path()).unwrap();

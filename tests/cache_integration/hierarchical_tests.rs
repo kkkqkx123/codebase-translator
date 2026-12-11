@@ -17,7 +17,7 @@ fn create_test_config() -> CacheConfig {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".translator".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     }
 }
 

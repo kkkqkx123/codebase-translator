@@ -112,6 +112,60 @@ pub fn get_global_cache_dir() -> PathBuf {
     cache_dir
 }
 
+/// Content written to the auto-generated cache `.gitignore`
+///
+/// `*` ignores every cache artifact (`cache.bin`, `*.tmp.*`, `translator.log`),
+/// `!.gitignore` keeps the ignore file itself so it can be committed as a
+/// leak-prevention marker.
+const CACHE_GITIGNORE_CONTENT: &str = "*\n!.gitignore\n";
+
+/// Ensure a `.gitignore` exists inside the local cache directory
+///
+/// Creates `<cache_dir>/.gitignore` ignoring every cache artifact so that
+/// cache files never leak into git history. An existing `.gitignore` is never
+/// overwritten so user customizations are respected, and failures are only
+/// logged as warnings so the translation workflow never aborts because of it.
+///
+/// Returns `true` when the `.gitignore` was created by this call.
+pub fn ensure_cache_gitignore(cache_dir: &Path) -> bool {
+    let gitignore_path = cache_dir.join(".gitignore");
+
+    match std::fs::metadata(&gitignore_path) {
+        Ok(_) => {
+            tracing::debug!(
+                gitignore = %gitignore_path.display(),
+                "Cache .gitignore already exists, leaving it untouched"
+            );
+            false
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let create_result = std::fs::create_dir_all(cache_dir)
+                .and_then(|_| std::fs::write(&gitignore_path, CACHE_GITIGNORE_CONTENT));
+            if let Err(create_err) = create_result {
+                tracing::warn!(
+                    gitignore = %gitignore_path.display(),
+                    error = %create_err,
+                    "Failed to create cache .gitignore; cache files may leak into git history"
+                );
+                return false;
+            }
+            tracing::info!(
+                gitignore = %gitignore_path.display(),
+                "Created cache .gitignore to keep cache files out of git history"
+            );
+            true
+        }
+        Err(e) => {
+            tracing::warn!(
+                gitignore = %gitignore_path.display(),
+                error = %e,
+                "Failed to inspect cache .gitignore"
+            );
+            false
+        }
+    }
+}
+
 /// Resolve cache directory path based on cache mode
 pub fn resolve_cache_dir(
     cache_mode: &crate::core::models::CacheMode,
@@ -157,5 +211,43 @@ mod tests {
         let dir = get_global_cache_dir();
         let dir_str = dir.to_string_lossy();
         assert!(dir_str.contains("translator") || dir_str.contains("translator\\cache"));
+    }
+
+    #[test]
+    fn test_ensure_cache_gitignore_creates_file() {
+        let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
+        let cache_dir = temp_dir.path().join(".translator");
+
+        assert!(ensure_cache_gitignore(&cache_dir));
+
+        let content = std::fs::read_to_string(cache_dir.join(".gitignore"))
+            .expect("Failed to read created .gitignore");
+        assert_eq!(content, CACHE_GITIGNORE_CONTENT);
+    }
+
+    #[test]
+    fn test_ensure_cache_gitignore_creates_missing_dir() {
+        let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
+        let cache_dir = temp_dir.path().join("nested").join(".translator");
+
+        assert!(ensure_cache_gitignore(&cache_dir));
+        assert!(cache_dir.join(".gitignore").exists());
+    }
+
+    #[test]
+    fn test_ensure_cache_gitignore_never_overwrites_existing() {
+        let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
+        let cache_dir = temp_dir.path().join(".translator");
+        std::fs::create_dir_all(&cache_dir).expect("Failed to create cache dir");
+        let gitignore_path = cache_dir.join(".gitignore");
+        std::fs::write(&gitignore_path, "# user custom rules\n").expect("Failed to seed file");
+
+        assert!(!ensure_cache_gitignore(&cache_dir));
+
+        let content = std::fs::read_to_string(&gitignore_path).expect("Failed to read file");
+        assert_eq!(
+            content, "# user custom rules\n",
+            "existing .gitignore must not be overwritten"
+        );
     }
 }

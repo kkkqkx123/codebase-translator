@@ -259,6 +259,7 @@ mod tests {
         let mut config2 = ProjectConfig::default();
         config2.cache.enabled = false;
         config2.cache.directory = "different".to_string();
+        config2.cache.gitignore = !config2.cache.gitignore;
 
         let hash1 = calculate_config_hash(&config1);
         let hash2 = calculate_config_hash(&config2);

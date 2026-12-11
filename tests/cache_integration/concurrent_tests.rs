@@ -15,7 +15,7 @@ fn test_concurrent_reads() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = Arc::new(BinaryCache::new(config, temp_dir.path()).unwrap());
@@ -60,7 +60,7 @@ fn test_concurrent_writes() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = Arc::new(BinaryCache::new(config, temp_dir.path()).unwrap());
@@ -92,7 +92,7 @@ fn test_concurrent_read_write() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = Arc::new(BinaryCache::new(config, temp_dir.path()).unwrap());
@@ -137,7 +137,7 @@ fn test_concurrent_invalidate() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = Arc::new(BinaryCache::new(config, temp_dir.path()).unwrap());
@@ -181,7 +181,7 @@ fn test_concurrent_clear() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = Arc::new(BinaryCache::new(config, temp_dir.path()).unwrap());
@@ -218,7 +218,7 @@ fn test_concurrent_stats() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = Arc::new(BinaryCache::new(config, temp_dir.path()).unwrap());
@@ -260,7 +260,7 @@ fn test_concurrent_list_entries() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = Arc::new(BinaryCache::new(config, temp_dir.path()).unwrap());
@@ -302,7 +302,7 @@ fn test_concurrent_mixed_operations() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = Arc::new(BinaryCache::new(config, temp_dir.path()).unwrap());

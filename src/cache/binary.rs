@@ -108,6 +108,13 @@ impl BinaryCache {
             "Creating binary cache"
         );
 
+        // Keep local cache files out of git history. The global cache
+        // directory lives outside any git repository, so the ignore file is
+        // only written in local mode and can be disabled via `cache.gitignore`.
+        if config.enabled && config.gitignore && config.mode == CacheMode::Local {
+            util::ensure_cache_gitignore(&cache_dir);
+        }
+
         let cache = Self {
             config,
             project_fingerprint,
@@ -147,8 +154,12 @@ impl BinaryCache {
             enabled: true,
             mode: CacheMode::Local,
             directory: ".translator".to_string(),
-            format: "binary".to_string(),
+            ..CacheConfig::default()
         };
+
+        // Cache directories created by older versions may lack the ignore
+        // file; restore it so the cache cannot leak into git history.
+        util::ensure_cache_gitignore(cache_dir);
 
         let project_fingerprint = util::generate_project_fingerprint(cache_dir)?;
 
@@ -882,13 +893,119 @@ mod tests {
     }
 
     #[test]
+    fn test_binary_cache_creates_gitignore_in_local_mode() {
+        let temp_dir = TempDir::new().unwrap();
+        let config = CacheConfig {
+            enabled: true,
+            mode: crate::core::models::CacheMode::Local,
+            ..CacheConfig::default()
+        };
+
+        let _cache = BinaryCache::new(config, temp_dir.path()).unwrap();
+
+        let gitignore_path = temp_dir.path().join(".translator").join(".gitignore");
+        assert!(
+            gitignore_path.exists(),
+            "local cache creation must write a .gitignore into the cache dir"
+        );
+        let content = std::fs::read_to_string(&gitignore_path).unwrap();
+        assert_eq!(
+            content, "*\n!.gitignore\n",
+            ".gitignore must ignore every cache artifact but keep itself"
+        );
+    }
+
+    #[test]
+    fn test_binary_cache_gitignore_disabled() {
+        let temp_dir = TempDir::new().unwrap();
+        let config = CacheConfig {
+            enabled: true,
+            mode: crate::core::models::CacheMode::Local,
+            gitignore: false,
+            ..CacheConfig::default()
+        };
+
+        let _cache = BinaryCache::new(config, temp_dir.path()).unwrap();
+
+        assert!(
+            !temp_dir
+                .path()
+                .join(".translator")
+                .join(".gitignore")
+                .exists(),
+            "cache.gitignore = false must not create the ignore file"
+        );
+    }
+
+    #[test]
+    fn test_binary_cache_gitignore_preserves_existing_file() {
+        let temp_dir = TempDir::new().unwrap();
+        let cache_dir = temp_dir.path().join(".translator");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        let gitignore_path = cache_dir.join(".gitignore");
+        std::fs::write(&gitignore_path, "# custom\n").unwrap();
+
+        let config = CacheConfig {
+            enabled: true,
+            mode: crate::core::models::CacheMode::Local,
+            ..CacheConfig::default()
+        };
+
+        let _cache = BinaryCache::new(config, temp_dir.path()).unwrap();
+
+        let content = std::fs::read_to_string(&gitignore_path).unwrap();
+        assert_eq!(
+            content, "# custom\n",
+            "an existing .gitignore must never be overwritten"
+        );
+    }
+
+    #[test]
+    fn test_binary_cache_try_load_restores_missing_gitignore() {
+        let temp_dir = TempDir::new().unwrap();
+        // Simulate a legacy cache dir created before this feature: entries
+        // written with cache.gitignore disabled, so no .gitignore exists.
+        let config = CacheConfig {
+            enabled: true,
+            mode: crate::core::models::CacheMode::Local,
+            gitignore: false,
+            ..CacheConfig::default()
+        };
+        let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
+        let hash = generate_test_hash("legacy_file");
+        let entry = CacheEntry::new(
+            &hash,
+            "/path/to/legacy.txt",
+            123456i64,
+            "local",
+            cache.project_fingerprint(),
+            "config_hash_legacy",
+        );
+        cache.set(&entry).unwrap();
+        cache.close().unwrap();
+
+        let cache_dir = temp_dir.path().join(".translator");
+        assert!(cache_dir.join("cache.bin").exists());
+        assert!(!cache_dir.join(".gitignore").exists());
+
+        BinaryCache::try_load_from_dir(&cache_dir)
+            .unwrap()
+            .expect("cache.bin exists, loading must succeed");
+
+        assert!(
+            cache_dir.join(".gitignore").exists(),
+            "try_load_from_dir must restore a missing .gitignore"
+        );
+    }
+
+    #[test]
     fn test_binary_cache_basic() {
         let temp_dir = TempDir::new().unwrap();
         let config = CacheConfig {
             enabled: true,
             mode: crate::core::models::CacheMode::Local,
             directory: ".cache".to_string(),
-            format: "binary".to_string(),
+            ..CacheConfig::default()
         };
 
         let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -938,7 +1055,7 @@ mod tests {
             enabled: true,
             mode: crate::core::models::CacheMode::Local,
             directory: ".cache".to_string(),
-            format: "binary".to_string(),
+            ..CacheConfig::default()
         };
 
         let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -978,7 +1095,7 @@ mod tests {
             enabled: true,
             mode: crate::core::models::CacheMode::Local,
             directory: ".cache".to_string(),
-            format: "binary".to_string(),
+            ..CacheConfig::default()
         };
 
         let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -1025,7 +1142,7 @@ mod tests {
             enabled: true,
             mode: crate::core::models::CacheMode::Local,
             directory: ".cache".to_string(),
-            format: "binary".to_string(),
+            ..CacheConfig::default()
         };
 
         let cache = BinaryCache::new(config, temp_dir.path()).unwrap();

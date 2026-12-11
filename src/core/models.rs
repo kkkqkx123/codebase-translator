@@ -48,6 +48,12 @@ pub struct CacheConfig {
     /// Cache format: json or binary (default binary)
     #[serde(default = "default_cache_format")]
     pub format: String,
+    /// Whether to automatically create a `.gitignore` inside the cache
+    /// directory so that cache files never leak into git history.
+    /// Only applies to the local cache mode (the global cache directory is
+    /// outside any git repository).
+    #[serde(default = "default_cache_gitignore")]
+    pub gitignore: bool,
 }
 
 fn default_cache_enabled() -> bool {
@@ -62,6 +68,10 @@ fn default_cache_format() -> String {
     "binary".to_string()
 }
 
+fn default_cache_gitignore() -> bool {
+    true
+}
+
 impl Default for CacheConfig {
     fn default() -> Self {
         Self {
@@ -69,6 +79,7 @@ impl Default for CacheConfig {
             mode: CacheMode::Local,
             directory: default_cache_dir(),
             format: default_cache_format(),
+            gitignore: default_cache_gitignore(),
         }
     }
 }

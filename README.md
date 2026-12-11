@@ -296,6 +296,9 @@ enabled = true
 mode = "local"
 directory = ".translator"
 format = "binary"
+# 创建缓存目录时自动写入 .gitignore，避免 cache.bin / 日志等缓存文件
+# 进入 git 历史（默认开启；global 模式缓存目录不在 git 仓库内，不生效）
+gitignore = true
 
 [writer]
 preview_only = false

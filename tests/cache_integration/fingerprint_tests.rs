@@ -13,7 +13,7 @@ fn test_cache_fingerprint_validation() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -46,7 +46,7 @@ fn test_cache_fingerprint_mismatch() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -71,7 +71,7 @@ fn test_cache_fingerprint_mismatch() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache2 = BinaryCache::new(config2, temp_dir2.path()).unwrap();
@@ -92,7 +92,7 @@ fn test_cache_fingerprint_consistency() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     // Create two cache instances for the same project
@@ -128,7 +128,7 @@ fn test_cache_fingerprint_consistency() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
     let cache3 = BinaryCache::new(config, temp_dir.path()).unwrap();
 
@@ -151,14 +151,14 @@ fn test_cache_fingerprint_different_projects() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let config2 = CacheConfig {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache1 = BinaryCache::new(config1, temp_dir1.path()).unwrap();
@@ -199,7 +199,7 @@ fn test_cache_fingerprint_format() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -235,7 +235,7 @@ fn test_cache_fingerprint_with_file_modification() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -290,7 +290,7 @@ fn test_cache_translation_status_persistence() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();

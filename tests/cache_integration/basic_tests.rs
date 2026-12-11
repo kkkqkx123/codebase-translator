@@ -14,7 +14,7 @@ fn test_binary_cache_set_and_get() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -50,7 +50,7 @@ fn test_binary_cache_get_nonexistent() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -66,7 +66,7 @@ fn test_binary_cache_invalidate() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -104,7 +104,7 @@ fn test_binary_cache_clear() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -158,7 +158,7 @@ fn test_binary_cache_list_entries() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -215,7 +215,7 @@ fn test_binary_cache_stats() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -263,7 +263,7 @@ fn test_binary_cache_cleanup_orphaned() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -311,7 +311,7 @@ fn test_binary_cache_disabled() {
         enabled: false,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -343,7 +343,7 @@ fn test_binary_cache_update_existing_entry() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -388,7 +388,7 @@ fn test_binary_cache_is_valid() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -425,7 +425,7 @@ fn test_binary_cache_mark_as_translated() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
@@ -468,7 +468,7 @@ fn test_binary_cache_config_hash_mismatch() {
         enabled: true,
         mode: CacheMode::Local,
         directory: ".cache".to_string(),
-        format: "binary".to_string(),
+        ..CacheConfig::default()
     };
 
     let cache = BinaryCache::new(config, temp_dir.path()).unwrap();
