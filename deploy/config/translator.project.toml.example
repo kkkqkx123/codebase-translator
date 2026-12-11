@@ -1,0 +1,67 @@
+# Codebase Translate 项目配置示例
+# ---------------------------------------------------------------------------
+# 复制到目标代码库根目录并重命名为 .translator.toml，按项目调整后运行：
+#   translator translate .
+# ---------------------------------------------------------------------------
+
+[translate]
+source_langs = ["AUTO"]   # 多源语言用数组；AUTO 表示自动检测
+target_lang = "en"
+batch_size = 50
+concurrency = 5
+
+[include]
+patterns = [
+    "**/*.rs", "**/*.go", "**/*.py", "**/*.js", "**/*.ts",
+    "**/*.java", "**/*.c", "**/*.cpp", "**/*.h", "**/*.hpp",
+]
+
+[exclude]
+patterns = [
+    "vendor/**", "node_modules/**", "third_party/**",
+    ".git/**", "dist/**", "build/**", "out/**", "target/**",
+    "*.min.js", "*.pb.go",
+]
+respect_gitignore = true
+follow_symlinks = false
+
+[filter]
+extract_languages = []    # 非空时仅提取包含指定语言字符的文本，如 ["ZH"]
+exclude_keywords = ["TODO", "FIXME", "NOTE", "XXX", "HACK", "Copyright", "License"]
+exclude_patterns = [
+    'https?://[^\s]+',
+    '[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}',
+]
+min_length = 0
+max_length = 0
+allow_placeholders = true
+detect_code_patterns = true
+
+[limits]
+max_file_size = 2097152   # 单文件最大处理字节数，0 表示不限制
+
+[cache]
+enabled = true
+mode = "local"
+directory = ".translator"
+format = "binary"
+
+[writer]
+preview_only = false
+backup = true
+backup_dir = ""
+max_concurrent_writes = 10
+preserve_formatting = true
+
+[extraction]
+comments = true
+doc_strings = true
+string_literals = false   # 默认关闭；开启可能翻译字符串常量，需配合 include_patterns 白名单
+markdown_text = true
+html_tag_text = true
+config_values = true
+
+[encoding]
+detect_encodings = ["UTF-8", "GBK", "Big5", "Shift_JIS"]
+min_confidence = 0.7
+convert_to_utf8 = false

@@ -1,0 +1,52 @@
+# Codebase Translate 全局配置示例
+# ---------------------------------------------------------------------------
+# install.sh 会将其复制为 <config_dir>/config.toml（默认 ~/.config/codebase-translate/config.toml）。
+# 安全提示：请勿在此写入明文密钥；使用 ${VAR} 占位，并在同目录 .env 中提供真实值。
+# ---------------------------------------------------------------------------
+
+# 启用的翻译器（可多选）：deeplx / llm / tencent
+enabled_providers = ["deeplx"]
+
+[deeplx]
+api_url = "${DEEPLX_API_URL}"
+api_key = "${DEEPLX_API_KEY}"
+rate_limit = 10
+max_retries = 3
+
+# ---- LLM（可选，启用时把 "llm" 加入 enabled_providers 并取消注释）----
+# [llm.health_check]
+# enabled = true
+# interval = 30
+# timeout = 5
+#
+# [[llm.providers]]
+# id = "silicon"
+# name = "Siliconflow"
+# base_url = "https://api.siliconflow.cn/v1"
+# api_keys = ["${SILCON_API_KEY}"]
+# model_list = ["tencent/Hunyuan-MT-7B"]
+# max_tokens = 8192
+# temperature = 0.3
+# rate_limit = 40
+
+# ---- 腾讯云（可选）----
+# [tencent]
+# secret_id = "${TENCENT_SECRET_ID}"
+# secret_key = "${TENCENT_SECRET_KEY}"
+# region = "ap-guangzhou"
+# rate_limit = 5
+# max_retries = 3
+
+# 全局请求限流与分块（推荐使用 rate_limits，避免与项目级 [limits] 混淆）
+[rate_limits]
+rate_limit = 10
+max_char_count = 0
+split_max_chars = 1000
+
+[logging]
+level = "info"
+format = "pretty"
+output = "stdout"
+# 如需写入文件，改为下面的配置：
+# output = "file"
+# file = "logs/translator.log"

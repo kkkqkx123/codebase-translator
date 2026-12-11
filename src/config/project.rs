@@ -311,13 +311,16 @@ fn builtin_exclude_patterns() -> Vec<String> {
         "build/**".to_string(),
         "out/**".to_string(),
         "vendor/**".to_string(),
+        // Cache/config artifacts are always protected, even when the user
+        // supplies a custom `[exclude] patterns` list that would otherwise
+        // replace the defaults and silently drop this protection.
+        ".translator/**".to_string(),
+        ".translator.toml".to_string(),
     ]
 }
 
 fn default_exclude_patterns() -> Vec<String> {
-    let mut patterns = vec![".translator/**".to_string(), ".translator.toml".to_string()];
-    patterns.extend(builtin_exclude_patterns());
-    patterns
+    builtin_exclude_patterns()
 }
 
 /// Include file patterns configuration
@@ -899,10 +902,14 @@ mod tests {
         let mut config = ProjectConfig::default();
         config.exclude.patterns = vec!["vendor/**".to_string()];
         let patterns = config.get_exclude_patterns();
-        // User patterns are preserved and built-in exclusions are merged in.
+        // User patterns are preserved and built-in exclusions are merged in,
+        // including the cache/config artifacts (regression: a custom `patterns`
+        // list used to drop `.translator/**` protection).
         assert!(patterns.contains(&"vendor/**".to_string()));
         assert!(patterns.contains(&".git/**".to_string()));
         assert!(patterns.contains(&"node_modules/**".to_string()));
+        assert!(patterns.contains(&".translator/**".to_string()));
+        assert!(patterns.contains(&".translator.toml".to_string()));
         // Built-in patterns are appended exactly once (deduplicated).
         assert_eq!(patterns.iter().filter(|p| *p == "vendor/**").count(), 1);
     }

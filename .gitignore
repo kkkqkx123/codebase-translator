@@ -5,6 +5,7 @@ go.sum
 .env
 tests/hurl
 target
+dist
 .translator
 logs
 

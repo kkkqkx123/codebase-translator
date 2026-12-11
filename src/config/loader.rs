@@ -50,10 +50,7 @@ impl ConfigLoader {
         let path = self
             .global_config_path
             .clone()
-            .or_else(Self::find_global_config_path)
-            .ok_or_else(|| {
-                TranslateError::Config("Could not determine global config path".to_string())
-            })?;
+            .or_else(Self::find_global_config_path);
 
         let mut config = GlobalConfig::default();
 
@@ -68,14 +65,22 @@ impl ConfigLoader {
             }
         }
 
-        // Step 2: Load config file if it exists
-        if path.exists() {
-            let content = std::fs::read_to_string(&path)?;
-            let expanded_content = super::env::expand_env_vars(&content);
-            let file_config: GlobalConfig = toml::from_str(&expanded_content).map_err(|e| {
-                TranslateError::Config(format!("Failed to parse config file: {}", e))
-            })?;
-            config.merge(file_config);
+        // Step 2: Load the config file if one was found.
+        //
+        // A missing global config file is NOT an error: we fall back to the
+        // built-in defaults (mirroring `load_project`). This lets bootstrap
+        // commands such as `init` run on a fresh machine where no global config
+        // exists yet, and allows purely environment-variable driven setups to
+        // work without any config file.
+        if let Some(path) = &path {
+            if path.exists() {
+                let content = std::fs::read_to_string(path)?;
+                let expanded_content = super::env::expand_env_vars(&content);
+                let file_config: GlobalConfig = toml::from_str(&expanded_content).map_err(|e| {
+                    TranslateError::Config(format!("Failed to parse config file: {}", e))
+                })?;
+                config.merge(file_config);
+            }
         }
 
         // Step 3: Expand environment variable placeholders in config (e.g., ${VAR})
@@ -557,6 +562,23 @@ output = "stderr"
 
         // Explicitly drop temp_dir after restoring directory
         drop(temp_dir);
+    }
+
+    /// Regression: a missing global config file must not be a fatal error.
+    /// `load_global` falls back to the built-in defaults so that bootstrap
+    /// commands such as `init` and purely env-var driven setups still work
+    /// without any global config file present.
+    #[test]
+    fn test_load_global_missing_file_returns_default() {
+        let temp_dir = TempDir::new().expect("Failed to create temp directory");
+        let missing = temp_dir.path().join("does-not-exist.toml");
+        let loader = ConfigLoader::new().with_global_config(&missing);
+        let global = loader
+            .load_global()
+            .expect("Missing global config should fall back to defaults, not error");
+        // Default provider is DeepLX and its default rate_limit is positive.
+        assert_eq!(global.provider.to_string(), "deeplx");
+        assert!(global.deeplx.rate_limit > 0);
     }
 
     /// Test that project config search is limited to 2 levels

@@ -35,6 +35,25 @@ sudo cp target/release/translator /usr/local/bin/
 # 将 target/release/translator.exe 复制到系统 PATH 中的目录
 ```
 
+### 使用 deploy 脚本安装（推荐）
+
+`deploy/` 目录提供可重复的构建与安装脚本，并自动落位示例配置：
+
+```bash
+# 1) 构建发布包（release + strip + 打包到 dist/）
+bash deploy/build.sh
+
+# 2) 安装到用户目录（默认 ~/.local，无需 sudo）并写入示例配置
+bash deploy/install.sh
+
+# 系统级安装：sudo bash deploy/install.sh --prefix /usr/local
+
+# 3) 编辑配置目录下的 .env 填入密钥，然后验证
+translator validate
+```
+
+详见 [deploy/README.md](../../deploy/README.md)。
+
 ### 使用 Cargo 安装
 
 如果发布了到 crates.io，可以直接使用 cargo 安装：

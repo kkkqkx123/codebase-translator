@@ -428,6 +428,21 @@ cargo fmt
 cargo build --release
 ```
 
+### 一键构建与安装（deploy/）
+
+项目提供 `deploy/` 目录统一承载构建、安装/卸载与示例配置，详见 [deploy/README.md](deploy/README.md)。
+
+```bash
+# 构建发布包（release + strip + 打包到 dist/）
+bash deploy/build.sh
+
+# 安装到用户目录并落位示例配置（无需 sudo）
+bash deploy/install.sh
+
+# 卸载（--purge 同时清理配置）
+bash deploy/uninstall.sh
+```
+
 ### 测试
 
 ```bash
