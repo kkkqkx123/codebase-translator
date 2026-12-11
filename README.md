@@ -188,11 +188,13 @@ translator detect <PATH> [OPTIONS]
 仓库内的完整示例位于 `examples/translator.toml.example` 与 `examples/.translator.toml.example`。
 
 **搜索路径（按优先级）**:
-1. `--global-config` 命令行选项指定的目录
-2. `TRANSLATOR_CONFIG_HOME` 环境变量指定的目录
-3. 可执行文件所在目录
-4. 当前工作目录
-5. 用户配置目录：`~/.config/codebase-translate/`（Linux/Mac）或 `%APPDATA%/codebase-translate/`（Windows）
+1. `--global-config` 命令行选项指定的文件
+2. `TRANSLATOR_CONFIG_HOME` 环境变量指定的目录（`translator.toml`，兼容 `config.toml`）
+3. 当前工作目录（仅 `translator.toml`）
+4. 用户配置目录（`translator.toml`，兼容 `config.toml`）
+5. 可执行文件所在目录（`translator.toml`）
+
+用户配置目录：`~/.config/codebase-translate/`（Linux/Mac）或 `%APPDATA%/codebase-translate/`（Windows）。
 
 **配置结构**:
 

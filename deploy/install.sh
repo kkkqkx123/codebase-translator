@@ -49,7 +49,7 @@ echo "==> 已安装二进制: $INSTALL_BIN"
 
 if [[ "$DO_CONFIG" == "1" ]]; then
   mkdir -p "$CONFIG_DIR"
-  CFG="$CONFIG_DIR/config.toml"
+  CFG="$CONFIG_DIR/translator.toml"
   if [[ ! -e "$CFG" || "$FORCE" == "1" ]]; then
     cp "$SCRIPT_DIR/config/translator.toml.example" "$CFG"
     echo "==> 已写入全局配置示例: $CFG"

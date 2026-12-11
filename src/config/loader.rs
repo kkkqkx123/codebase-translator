@@ -10,6 +10,8 @@ pub struct ConfigLoader {
     global_config_path: Option<PathBuf>,
     /// Project config file path
     project_config_path: Option<PathBuf>,
+    /// Directory from which project config discovery starts
+    project_search_root: Option<PathBuf>,
 }
 
 impl ConfigLoader {
@@ -18,6 +20,7 @@ impl ConfigLoader {
         Self {
             global_config_path: None,
             project_config_path: None,
+            project_search_root: None,
         }
     }
 
@@ -30,6 +33,16 @@ impl ConfigLoader {
     /// Set project config path
     pub fn with_project_config<P: AsRef<Path>>(mut self, path: P) -> Self {
         self.project_config_path = Some(path.as_ref().to_path_buf());
+        self
+    }
+
+    /// Set the directory from which project config discovery starts.
+    ///
+    /// Commands that operate on an explicit target path (for example
+    /// `translate <path>`) use this so that `.translator.toml` is read from
+    /// the target project rather than from the process working directory.
+    pub fn with_project_search_root<P: AsRef<Path>>(mut self, path: P) -> Self {
+        self.project_search_root = Some(path.as_ref().to_path_buf());
         self
     }
 
@@ -52,9 +65,7 @@ impl ConfigLoader {
             .clone()
             .or_else(Self::find_global_config_path);
 
-        let mut config = GlobalConfig::default();
-
-        // Step 1: Load .env files first to ensure environment variables are set before expanding config
+        // Step 1: Load .env files first so that placeholders can be expanded.
         let env_files = Self::find_env_files();
         if !env_files.is_empty() {
             for env_file in &env_files {
@@ -65,32 +76,31 @@ impl ConfigLoader {
             }
         }
 
-        // Step 2: Load the config file if one was found.
-        //
-        // A missing global config file is NOT an error: we fall back to the
-        // built-in defaults (mirroring `load_project`). This lets bootstrap
-        // commands such as `init` run on a fresh machine where no global config
-        // exists yet, and allows purely environment-variable driven setups to
-        // work without any config file.
-        if let Some(path) = &path {
-            if path.exists() {
-                let content = std::fs::read_to_string(path)?;
-                let expanded_content = super::env::expand_env_vars(&content);
-                let file_config: GlobalConfig = toml::from_str(&expanded_content).map_err(|e| {
-                    TranslateError::Config(format!("Failed to parse config file: {}", e))
-                })?;
-                config.merge(file_config);
+        // Step 2: Parse the config file. A missing global config file is NOT an
+        // error: fall back to the built-in defaults. Parsing happens before
+        // placeholder expansion so that a value containing quotes or newlines
+        // cannot break the TOML document.
+        let mut config: GlobalConfig = match path {
+            Some(path) if path.exists() => {
+                let content = std::fs::read_to_string(&path)?;
+                toml::from_str(&content).map_err(|e| {
+                    TranslateError::Config(format!(
+                        "Failed to parse config file {}: {}",
+                        path.display(),
+                        e
+                    ))
+                })?
             }
-        }
+            _ => GlobalConfig::default(),
+        };
 
-        // Step 3: Expand environment variable placeholders in config (e.g., ${VAR})
-        // This must be done before ApplyEnvVars, as config file uses placeholder syntax
+        // Step 3: Expand `${VAR}` placeholders on string fields.
         config.expand_env_vars();
 
-        // Step 4: Apply environment variable overrides (supported env vars directly override config values)
+        // Step 4: Apply environment variable overrides.
         config.apply_env_vars();
 
-        // Step 5: Validate configuration
+        // Step 5: Validate configuration.
         if let Err(e) = config.validate() {
             return Err(TranslateError::Config(format!(
                 "Configuration validation failed: {}",
@@ -107,11 +117,13 @@ impl ConfigLoader {
     /// This allows the tool to work without a project-level config file,
     /// using sensible defaults.
     pub fn load_project(&self) -> Result<ProjectConfig> {
-        let path = self
-            .project_config_path
-            .clone()
-            .or_else(|| Self::find_project_config(std::env::current_dir().ok()?.as_path()))
-            .or_else(Self::find_project_config_in_exe_dir);
+        let path = self.project_config_path.clone().or_else(|| {
+            let start = self
+                .project_search_root
+                .clone()
+                .or_else(|| std::env::current_dir().ok())?;
+            Self::find_project_config(&start)
+        });
 
         // If no config file found, use default configuration
         let Some(path) = path else {
@@ -123,8 +135,8 @@ impl ConfigLoader {
         }
 
         let content = std::fs::read_to_string(&path)?;
-        let expanded_content = super::env::expand_env_vars(&content);
-        let mut config: ProjectConfig = toml::from_str(&expanded_content)?;
+        let mut config: ProjectConfig = toml::from_str(&content)?;
+        config.expand_env_vars();
         config.normalize_patterns();
         if let Err(e) = config.validate() {
             return Err(TranslateError::Config(format!(
@@ -133,18 +145,6 @@ impl ConfigLoader {
             )));
         }
         Ok(config)
-    }
-
-    /// Find project config in executable directory
-    fn find_project_config_in_exe_dir() -> Option<PathBuf> {
-        let exe_path = std::env::current_exe().ok()?;
-        let exe_dir = exe_path.parent()?;
-        let config_path = exe_dir.join(".translator.toml");
-        if config_path.exists() {
-            Some(config_path)
-        } else {
-            None
-        }
     }
 
     /// Load both global and project configs
@@ -163,70 +163,114 @@ impl ConfigLoader {
         // including setting it back to the default value.
         if let Some(ref project_logging) = project.logging {
             project_logging.apply(&mut global.logging);
+
+            // The patch may contain invalid values, and environment variables
+            // (the highest priority) may override it afterwards.
+            global.apply_env_vars();
+            crate::logger::validate_config(&global.logging).map_err(|e| {
+                TranslateError::Config(format!("Logging configuration error: {}", e))
+            })?;
         }
 
-        // Apply environment variable overrides (highest priority)
-        global.apply_env_vars();
+        // Validate the providers that the runtime will actually use. When
+        // `enabled_providers` is empty this falls back to the project provider,
+        // which `load_global` alone cannot see.
+        global.validate_effective_providers(&project).map_err(|e| {
+            TranslateError::Config(format!("Configuration validation failed: {}", e))
+        })?;
 
         Ok((global, project))
     }
 
-    /// Find project config by searching up the directory tree (limited to 2 levels)
+    /// Find project config by searching up the directory tree.
+    ///
+    /// The search starts at the target directory (or the parent directory when
+    /// a file is given), walks up at most `MAX_SEARCH_DEPTH` levels, and stops
+    /// at a VCS repository root so that a parent repository's config is never
+    /// picked up by accident.
     fn find_project_config(start_dir: &Path) -> Option<PathBuf> {
-        const MAX_SEARCH_DEPTH: usize = 2;
-        let config_names = [".translator.toml"];
+        const MAX_SEARCH_DEPTH: usize = 5;
+        const CONFIG_NAME: &str = ".translator.toml";
 
-        let mut current = Some(start_dir);
+        let mut current = Some(Self::normalize_search_root(start_dir));
         let mut depth = 0;
         while let Some(dir) = current {
             if depth > MAX_SEARCH_DEPTH {
                 break;
             }
-            for name in &config_names {
-                let path = dir.join(name);
-                if path.exists() {
-                    return Some(path);
-                }
+            let path = dir.join(CONFIG_NAME);
+            if path.exists() {
+                return Some(path);
             }
-            current = dir.parent();
+            if Self::is_repo_root(&dir) {
+                break;
+            }
+            current = dir.parent().map(Path::to_path_buf);
             depth += 1;
         }
 
         None
     }
 
+    /// Resolve a search root to an absolute directory path.
+    fn normalize_search_root(start: &Path) -> PathBuf {
+        let dir = match std::fs::canonicalize(start) {
+            Ok(path) => path,
+            Err(_) => {
+                if start.is_absolute() {
+                    start.to_path_buf()
+                } else {
+                    std::env::current_dir()
+                        .map(|cwd| cwd.join(start))
+                        .unwrap_or_else(|_| start.to_path_buf())
+                }
+            }
+        };
+        if dir.is_file() {
+            dir.parent().map(Path::to_path_buf).unwrap_or(dir)
+        } else {
+            dir
+        }
+    }
+
+    /// Whether `dir` contains VCS metadata marking it as a repository root.
+    fn is_repo_root(dir: &Path) -> bool {
+        [".git", ".hg", ".svn"]
+            .iter()
+            .any(|marker| dir.join(marker).exists())
+    }
+
     /// Get global config search paths (by priority)
     fn get_global_config_search_paths() -> Vec<PathBuf> {
         let mut paths = Vec::new();
 
-        // 1. Directory specified by TRANSLATOR_CONFIG_HOME environment variable
+        // 1. Explicit config home. `config.toml` is accepted here for
+        // backwards compatibility with older installs.
         if let Ok(config_home) = std::env::var("TRANSLATOR_CONFIG_HOME") {
-            paths.push(PathBuf::from(config_home.clone()).join("config.toml"));
-            paths.push(PathBuf::from(config_home).join("translator.toml"));
+            let home = PathBuf::from(config_home);
+            paths.push(home.join("translator.toml"));
+            paths.push(home.join("config.toml"));
         }
 
-        // 2. Executable directory
-        if let Ok(exe_path) = std::env::current_exe() {
-            if let Some(exe_dir) = exe_path.parent() {
-                paths.push(exe_dir.join("config.toml"));
-                paths.push(exe_dir.join("translator.toml"));
-            }
-        }
-
-        // 3. Current working directory
+        // 2. Current working directory: only the unambiguous file name, so a
+        // generic `config.toml` belonging to another tool is never loaded.
         if let Ok(cwd) = std::env::current_dir() {
-            paths.push(cwd.join("config.toml"));
             paths.push(cwd.join("translator.toml"));
         }
 
-        // 4. User config directory
+        // 3. User config directory (`translator.toml` preferred, `config.toml`
+        // kept for compatibility with existing installations).
         if let Some(config_dir) = dirs::config_dir() {
-            paths.push(config_dir.join("codebase-translate").join("config.toml"));
-            paths.push(
-                config_dir
-                    .join("codebase-translate")
-                    .join("translator.toml"),
-            );
+            let dir = config_dir.join("codebase-translate");
+            paths.push(dir.join("translator.toml"));
+            paths.push(dir.join("config.toml"));
+        }
+
+        // 4. Executable directory (portable installs).
+        if let Ok(exe_path) = std::env::current_exe() {
+            if let Some(exe_dir) = exe_path.parent() {
+                paths.push(exe_dir.join("translator.toml"));
+            }
         }
 
         paths
@@ -244,22 +288,23 @@ impl ConfigLoader {
     fn get_env_file_search_paths() -> Vec<PathBuf> {
         let mut paths = Vec::new();
 
-        // 1. Executable directory
-        if let Ok(exe_path) = std::env::current_exe() {
-            if let Some(exe_dir) = exe_path.parent() {
-                paths.push(exe_dir.to_path_buf());
-            }
-        }
-
-        // 2. Current working directory
+        // 1. Current working directory: project-local secrets win over any
+        // configuration installed elsewhere.
         if let Ok(cwd) = std::env::current_dir() {
             paths.push(cwd);
         }
 
-        // 3. Global config file directory
+        // 2. Global config file directory
         if let Some(global_path) = Self::find_global_config_path() {
             if let Some(global_dir) = global_path.parent() {
                 paths.push(global_dir.to_path_buf());
+            }
+        }
+
+        // 3. Executable directory (portable installs)
+        if let Ok(exe_path) = std::env::current_exe() {
+            if let Some(exe_dir) = exe_path.parent() {
+                paths.push(exe_dir.to_path_buf());
             }
         }
 
@@ -302,6 +347,10 @@ impl ConfigLoader {
 
     /// Save project configuration
     pub fn save_project(&self, config: &ProjectConfig, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
         let content = toml::to_string_pretty(config)?;
         std::fs::write(path, content)?;
         Ok(())
@@ -525,17 +574,6 @@ output = "stderr"
         assert_eq!(global.logging.file, Some("global.log".to_string())); // not set in project, keep global
     }
 
-    /// Test that project config in executable directory is found
-    #[test]
-    fn test_find_project_config_in_exe_dir() {
-        // This test verifies that find_project_config_in_exe_dir works correctly
-        // We can't easily test the actual exe directory, but we can test the logic
-        let result = ConfigLoader::find_project_config_in_exe_dir();
-        // The result depends on whether .translator.toml exists in the exe directory
-        // We just verify the function doesn't panic
-        let _ = result;
-    }
-
     /// Test that no project config returns default configuration instead of error
     #[test]
     fn test_no_project_config_returns_default() {
@@ -581,29 +619,88 @@ output = "stderr"
         assert!(global.deeplx.rate_limit > 0);
     }
 
-    /// Test that project config search is limited to 2 levels
+    /// Test that project config search is bounded by the depth limit
     #[test]
     fn test_project_config_search_depth_limit() {
-        // Create a directory structure: temp/a/b/c
-        // Place config in temp, search from c
-        // With depth limit 2, config should NOT be found (c -> b -> a, 2 levels up from c)
+        // Create a directory structure: temp/level1/.../level6
+        // Place config in temp, search from level6.
+        // With a limit of 5 parent hops, temp is 6 levels up and must NOT be reached.
         let temp_dir = TempDir::new().expect("Failed to create temp directory");
 
-        // Create nested directories
-        let level1 = temp_dir.path().join("level1");
-        let level2 = level1.join("level2");
-        let level3 = level2.join("level3");
-        std::fs::create_dir_all(&level3).expect("Failed to create nested dirs");
+        let mut level = temp_dir.path().to_path_buf();
+        for i in 1..=6 {
+            level = level.join(format!("level{}", i));
+        }
+        std::fs::create_dir_all(&level).expect("Failed to create nested dirs");
 
-        // Place config at temp root (3 levels above level3)
         let config_path = temp_dir.path().join(".translator.toml");
         std::fs::write(&config_path, "[translate]\ntarget_lang = \"zh\"")
             .expect("Failed to write config");
 
-        // Search from level3 without changing current directory
-        let found = ConfigLoader::find_project_config(&level3);
+        let found = ConfigLoader::find_project_config(&level);
+        assert_eq!(
+            found, None,
+            "Config should not be found beyond the depth limit"
+        );
+    }
 
-        // Config should NOT be found due to depth limit
-        assert_eq!(found, None, "Config should not be found beyond 2 levels");
+    /// Project config discovery starts at an explicit target directory.
+    #[test]
+    fn test_find_project_config_from_nested_target() {
+        let temp_dir = TempDir::new().expect("Failed to create temp directory");
+        let nested = temp_dir.path().join("a").join("b").join("c");
+        std::fs::create_dir_all(&nested).expect("Failed to create nested dirs");
+        let config_path = temp_dir.path().join(".translator.toml");
+        std::fs::write(&config_path, "[translate]\ntarget_lang = \"zh\"")
+            .expect("Failed to write config");
+
+        let found = ConfigLoader::find_project_config(&nested);
+        assert_eq!(found, Some(config_path));
+    }
+
+    /// Search stops at a VCS repository root instead of leaking into a parent repo.
+    #[test]
+    fn test_find_project_config_stops_at_repo_root() {
+        let temp_dir = TempDir::new().expect("Failed to create temp directory");
+        let repo = temp_dir.path().join("repo");
+        let nested = repo.join("src").join("deep");
+        std::fs::create_dir_all(&nested).expect("Failed to create nested dirs");
+        std::fs::create_dir_all(repo.join(".git")).expect("Failed to create .git dir");
+        let outer_config = temp_dir.path().join(".translator.toml");
+        std::fs::write(&outer_config, "[translate]\ntarget_lang = \"zh\"")
+            .expect("Failed to write config");
+
+        let found = ConfigLoader::find_project_config(&nested);
+        assert_eq!(found, None, "must not escape the repository root");
+    }
+
+    /// The generic `config.toml` in the CWD must never be treated as the
+    /// global config; only `translator.toml` is unambiguous.
+    #[test]
+    fn test_global_search_ignores_generic_config_toml_in_cwd() {
+        let paths = ConfigLoader::get_global_config_search_paths();
+        let cwd = std::env::current_dir().expect("Failed to get current dir");
+        assert!(paths.contains(&cwd.join("translator.toml")));
+        assert!(!paths.contains(&cwd.join("config.toml")));
+    }
+
+    /// Placeholders in project config are expanded after TOML parsing.
+    #[test]
+    fn test_project_config_expands_env_vars() {
+        let temp_dir = TempDir::new().expect("Failed to create temp directory");
+        let config_path = temp_dir.path().join(".translator.toml");
+        std::fs::write(
+            &config_path,
+            "[translate]\ntarget_lang = \"${PROJECT_TARGET_LANG_TEST}\"",
+        )
+        .expect("Failed to write config");
+        std::env::set_var("PROJECT_TARGET_LANG_TEST", "ZH");
+
+        let config = ConfigLoader::new()
+            .with_project_config(&config_path)
+            .load_project()
+            .expect("Failed to load project config");
+        std::env::remove_var("PROJECT_TARGET_LANG_TEST");
+        assert_eq!(config.translate.target_lang, "zh");
     }
 }

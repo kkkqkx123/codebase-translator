@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use super::env::expand_env_vars;
 use crate::config::global::LoggingConfig;
 use crate::core::models::CacheConfig;
 use crate::translator::ProviderType;
@@ -142,6 +143,75 @@ impl ProjectConfig {
         }
         for pattern in &mut self.exclude.patterns {
             *pattern = pattern.trim().to_string();
+        }
+    }
+
+    /// Expand `${VAR}` placeholders in string-valued project settings.
+    ///
+    /// Project configuration is parsed first and expanded afterwards so that a
+    /// value containing quotes or newlines cannot break the TOML document.
+    pub fn expand_env_vars(&mut self) {
+        self.translate.target_lang = expand_env_vars(&self.translate.target_lang);
+        for lang in &mut self.translate.source_langs {
+            *lang = expand_env_vars(lang);
+        }
+        for pattern in &mut self.include.patterns {
+            *pattern = expand_env_vars(pattern);
+        }
+        for pattern in &mut self.exclude.patterns {
+            *pattern = expand_env_vars(pattern);
+        }
+        for pattern in &mut self.exclude.gitignore_patterns {
+            *pattern = expand_env_vars(pattern);
+        }
+        self.cache.directory = expand_env_vars(&self.cache.directory);
+        if let Some(dir) = &mut self.writer.backup_dir {
+            *dir = expand_env_vars(dir);
+        }
+        for keyword in &mut self.filter.exclude_keywords {
+            *keyword = expand_env_vars(keyword);
+        }
+        for pattern in &mut self.filter.exclude_patterns {
+            *pattern = expand_env_vars(pattern);
+        }
+        for pattern in &mut self.filter.include_patterns {
+            *pattern = expand_env_vars(pattern);
+        }
+        for pattern in &mut self.filter.placeholder_patterns {
+            *pattern = expand_env_vars(pattern);
+        }
+        for pattern in &mut self.filter.code_patterns {
+            *pattern = expand_env_vars(pattern);
+        }
+        for lang in &mut self.filter.extract_languages {
+            *lang = expand_env_vars(lang);
+        }
+        for pattern in &mut self.extraction.custom_patterns {
+            pattern.regex = expand_env_vars(&pattern.regex);
+            for ext in &mut pattern.file_extensions {
+                *ext = expand_env_vars(ext);
+            }
+        }
+        for pattern in &mut self.extraction.state_machine_patterns {
+            pattern.initial_state = expand_env_vars(&pattern.initial_state);
+            for state in &mut pattern.accepting_states {
+                *state = expand_env_vars(state);
+            }
+            if let ExtractionRule::Regex {
+                pattern: rule_pattern,
+                ..
+            } = &mut pattern.extraction_rule
+            {
+                *rule_pattern = expand_env_vars(rule_pattern);
+            }
+            for state in &mut pattern.states {
+                state.regex = expand_env_vars(&state.regex);
+                for transition in &mut state.transitions {
+                    if let Some(condition) = &mut transition.condition {
+                        *condition = expand_env_vars(condition);
+                    }
+                }
+            }
         }
     }
 

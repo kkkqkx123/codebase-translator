@@ -11,7 +11,7 @@
 | `build.sh` | 构建 release 产物，可选 strip，并打包为 `dist/codebase-translate-<version>-<os>-<arch>.tar.gz`（含 `SHA256SUMS`） |
 | `install.sh` | 安装二进制到 `<prefix>/bin`，并将示例配置落位到配置目录 |
 | `uninstall.sh` | 卸载二进制；`--purge` 可清理配置目录 |
-| `config/translator.toml.example` | 全局配置示例（安装为 `<config_dir>/config.toml`） |
+| `config/translator.toml.example` | 全局配置示例（安装为 `<config_dir>/translator.toml`） |
 | `config/translator.project.toml.example` | 项目配置示例（复制到目标项目根 `.translator.toml`） |
 | `config/env.example` | 环境变量示例（安装为 `<config_dir>/.env`） |
 
@@ -60,6 +60,6 @@ bash deploy/uninstall.sh --purge --yes
 
 ## 配置落位说明
 
-- 全局配置：`<config_dir>/config.toml`（默认 `~/.config/codebase-translate/config.toml`）。
+- 全局配置：`<config_dir>/translator.toml`（默认 `~/.config/codebase-translate/translator.toml`）。
 - 敏感密钥：`<config_dir>/.env`，安装时**不覆盖**已存在的 `.env`（除非 `--force`）。
 - 项目配置：将 `config/translator.project.toml.example` 复制为目标项目根的 `.translator.toml`，按项目调整后运行 `translator translate`。

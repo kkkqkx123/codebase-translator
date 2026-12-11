@@ -515,8 +515,14 @@ use codebase_translate::translator::{
     ProjectConfig,
 };
 
-let global_config = GlobalConfig::from_file(".translate/config.toml")?;
-let project_config = ProjectConfig::from_file(".translate.toml")?;
+use codebase_translate::config::ConfigLoader;
+
+let global_config = ConfigLoader::new()
+    .with_global_config("~/.config/codebase-translate/translator.toml")
+    .load_global()?;
+let project_config = ConfigLoader::new()
+    .with_project_search_root("./my-project")
+    .load_project()?;
 
 let service = create_translation_service(&global_config, &project_config)?;
 ```

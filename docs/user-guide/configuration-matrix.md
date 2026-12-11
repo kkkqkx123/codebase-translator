@@ -33,15 +33,23 @@
 
 全局配置优先级（高 → 低）：
 
-1. 系统环境变量（如 `TRANSLATOR_PROVIDER`、`DEEPLX_API_URL`）
-2. `.env` 文件
-3. 全局配置文件值（支持 `${VAR}` 占位符）
-4. 默认值
+1. 命令行参数（`--log-level`、`--quiet`、`--provider` 等）
+2. 系统环境变量（如 `TRANSLATOR_PROVIDER`、`DEEPLX_API_URL`）
+3. `.env` 文件
+4. 全局配置文件值（解析后按字段展开 `${VAR}` / `${VAR:-default}`）
+5. 默认值
 
-全局配置搜索路径：`TRANSLATOR_CONFIG_HOME` → 可执行文件目录 → 当前目录 → 用户配置目录
-（`~/.config/codebase-translate/`，Windows 为 `%APPDATA%/codebase-translate/`）。
+全局配置搜索路径（高 → 低）：
 
-项目配置 `.translator.toml` 中的 `[logging]` 覆盖全局日志配置；其余项目配置独立生效。
+1. `--global-config` 指定的文件
+2. `TRANSLATOR_CONFIG_HOME` 目录下的 `translator.toml`（兼容 `config.toml`）
+3. 当前工作目录下的 `translator.toml`
+4. 用户配置目录下的 `translator.toml`（兼容 `config.toml`）
+5. 可执行文件目录下的 `translator.toml`
+
+用户配置目录：`~/.config/codebase-translate/`（Windows 为 `%APPDATA%/codebase-translate/`）。
+
+项目配置 `.translator.toml` 以命令目标路径为起点向上查找（最多 5 层，遇到 `.git`/`.hg`/`.svn` 仓库根停止）；其中 `[logging]` 覆盖全局日志配置，其余项目配置独立生效，不覆盖全局凭据/限流。
 
 ## 三、已知限制
 

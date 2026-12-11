@@ -6,19 +6,21 @@ Codebase Translate 使用两个配置文件：全局配置文件和项目配置�
 
 ### 全局配置文件 (translator.toml)
 
-全局配置文件存储 API 密钥和翻译器提供者设置。按以下优先级搜索：
+全局配置文件存储 API 密钥和翻译器提供者设置。规范文件名为 `translator.toml`。按以下优先级搜索：
 
-1. `--global-config` 命令行选项指定的目录
-2. `TRANSLATOR_CONFIG_HOME` 环境变量指定的目录
-3. 可执行文件所在目录
-4. 当前工作目录
-5. 用户配置目录：
+1. `--global-config` 命令行选项指定的**文件路径**
+2. `TRANSLATOR_CONFIG_HOME` 环境变量指定的目录（`translator.toml`，兼容旧名 `config.toml`）
+3. 当前工作目录（仅 `translator.toml`，不会读取其他工具的 `config.toml`）
+4. 用户配置目录（`translator.toml`，兼容旧名 `config.toml`）：
    - Linux/Mac: `~/.config/codebase-translate/`
    - Windows: `%APPDATA%/codebase-translate/`
+5. 可执行文件所在目录（`translator.toml`）
 
 ### 项目配置文件 (.translator.toml)
 
 项目配置文件存储项目特定的翻译设置，应放置在要翻译的代码库根目录。
+
+执行 `translate <path>`、`detect <path>`、`verify <path>` 时，以目标路径为起点向上查找 `.translator.toml`，最多 5 层，并在遇到 `.git`/`.hg`/`.svn` 仓库根时停止；显式 `--config <file>` 优先。
 
 ## 配置文件结构
 
@@ -291,7 +293,9 @@ exclude_patterns = [
 
 ## 环境变量
 
-敏感信息（API 密钥等）应存储在 `.env` 文件中，位于配置文件同目录：
+敏感信息（API 密钥等）应存储在 `.env` 文件中，与全局配置文件同目录。`.env` 搜索顺序为：当前工作目录 → 全局配置目录 → 可执行文件目录（先加载者优先，且不覆盖已存在的系统环境变量）。
+
+配置中的占位符在 TOML 解析后按字段展开：`${VAR}` 在变量未设置时保留原样，`${VAR:-default}` 在未设置或为空时使用默认值；裸 `$VAR` 仅支持全大写变量名。
 
 ```env
 # DeepLX
@@ -310,12 +314,15 @@ TENCENT_SECRET_KEY=xxx
 
 ## 配置优先级
 
-配置按以下优先级加载（从高到低）：
+日志相关配置按以下优先级生效（从高到低）：
 
-1. 命令行参数
-2. 项目配置文件 (`.translator.toml`)
-3. 全局配置文件 (`translator.toml`)
-4. 默认值
+1. 命令行参数（`--log-level`、`--quiet`）
+2. 系统环境变量 / `.env`（如 `TRANSLATOR_LOG_LEVEL`）
+3. 项目配置文件 `.translator.toml` 的 `[logging]`（仅覆盖显式提供的字段）
+4. 全局配置文件 `translator.toml` 的 `[logging]`
+5. 默认值
+
+其余配置按职责分层：全局配置负责凭据、provider 端点与全局限流；项目配置负责语言、文件筛选、提取、缓存与写入，二者不互相覆盖。provider 实际生效集合为：全局 `enabled_providers` 非空时以其为准，否则回退 `translate.provider`。
 
 ## 配置验证
 

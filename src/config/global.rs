@@ -70,7 +70,7 @@ impl GlobalConfig {
 
         // Check if at least one provider has valid configuration
         // This must be done before detailed validation to provide better error messages
-        self.check_at_least_one_valid_provider()?;
+        self.check_providers(&providers)?;
 
         // Detailed validation for valid providers only
         // (invalid providers are already reported in check_at_least_one_valid_provider)
@@ -142,17 +142,27 @@ impl GlobalConfig {
     ///
     /// This method checks all enabled providers and ensures at least one
     /// has the necessary configuration to perform translations.
-    fn check_at_least_one_valid_provider(&self) -> Result<(), String> {
-        let providers = self.get_enabled_providers();
+    fn check_providers(&self, providers: &[String]) -> Result<(), String> {
         let mut valid_count = 0;
         let mut error_messages = Vec::new();
 
-        for provider in &providers {
+        for provider in providers {
             match provider.as_str() {
                 "deeplx" => {
-                    // DeepLX only requires a valid API URL (has default localhost:1188)
-                    // It's considered valid if rate_limit > 0
-                    if self.deeplx.rate_limit > 0 {
+                    // DeepLX only requires a positive rate limit, but an
+                    // unresolved api_key placeholder means the user intended to
+                    // authenticate and the secret is missing.
+                    let unresolved_key = self
+                        .deeplx
+                        .api_key
+                        .as_deref()
+                        .is_some_and(Self::is_unresolved_placeholder);
+                    if unresolved_key {
+                        error_messages.push(
+                            "DeepLX: api_key is an unresolved placeholder; set the environment variable or remove api_key"
+                                .to_string(),
+                        );
+                    } else if self.deeplx.rate_limit > 0 {
                         valid_count += 1;
                     } else {
                         error_messages.push("DeepLX: rate_limit must be positive".to_string());
@@ -219,6 +229,32 @@ impl GlobalConfig {
         }
 
         Ok(())
+    }
+
+    /// Validate the providers that will actually be used at runtime.
+    ///
+    /// `validate()` checks the configured enabled-provider pool, but when
+    /// `enabled_providers` is empty the runtime falls back to
+    /// `project.translate.provider`. This method reproduces that resolution so
+    /// a configuration accepted while loading cannot fail later when the
+    /// translation service is built.
+    pub fn validate_effective_providers(
+        &self,
+        project_config: &crate::config::project::ProjectConfig,
+    ) -> Result<(), String> {
+        let providers = crate::translator::resolve_provider_names(self, project_config);
+        let valid_providers = ["deeplx", "llm", "tencent"];
+        for provider in &providers {
+            if !valid_providers.contains(&provider.as_str()) {
+                return Err(format!("Invalid provider: {}", provider));
+            }
+        }
+        self.check_providers(&providers)
+    }
+
+    /// Whether a value is still an unresolved `${...}` placeholder.
+    fn is_unresolved_placeholder(value: &str) -> bool {
+        value.starts_with("${") && value.ends_with('}')
     }
 
     /// Get enabled providers list
@@ -473,83 +509,6 @@ impl GlobalConfig {
         }
 
         debug!("Environment variables expanded successfully");
-    }
-
-    /// Merge another configuration into this one
-    pub fn merge(&mut self, other: GlobalConfig) {
-        debug!("Merging global configuration");
-        if other.provider != ProviderType::default() {
-            self.provider = other.provider;
-        }
-        if !other.enabled_providers.is_empty() {
-            self.enabled_providers = other.enabled_providers;
-        }
-        if !other.deeplx.api_url.is_empty() {
-            self.deeplx.api_url = other.deeplx.api_url;
-        }
-        if other.deeplx.api_key.is_some() {
-            self.deeplx.api_key = other.deeplx.api_key;
-        }
-        if other.deeplx.proxy_url.is_some() {
-            self.deeplx.proxy_url = other.deeplx.proxy_url;
-        }
-        if other.deeplx.rate_limit > 0 {
-            self.deeplx.rate_limit = other.deeplx.rate_limit;
-        }
-        if other.deeplx.max_retries > 0 {
-            self.deeplx.max_retries = other.deeplx.max_retries;
-        }
-
-        if !other.llm.providers.is_empty() {
-            self.llm.providers = other.llm.providers;
-        }
-
-        if other.tencent.secret_id.is_some() {
-            self.tencent.secret_id = other.tencent.secret_id;
-        }
-        if other.tencent.secret_key.is_some() {
-            self.tencent.secret_key = other.tencent.secret_key;
-        }
-        if !other.tencent.region.is_empty() {
-            self.tencent.region = other.tencent.region;
-        }
-        if other.tencent.proxy_url.is_some() {
-            self.tencent.proxy_url = other.tencent.proxy_url;
-        }
-        if other.tencent.timeout > 0 {
-            self.tencent.timeout = other.tencent.timeout;
-        }
-        if other.tencent.rate_limit > 0 {
-            self.tencent.rate_limit = other.tencent.rate_limit;
-        }
-        if other.tencent.max_retries > 0 {
-            self.tencent.max_retries = other.tencent.max_retries;
-        }
-
-        if other.limits.rate_limit > 0 {
-            self.limits.rate_limit = other.limits.rate_limit;
-        }
-        if other.limits.max_char_count > 0 {
-            self.limits.max_char_count = other.limits.max_char_count;
-        }
-        if other.limits.split_max_chars > 0 {
-            self.limits.split_max_chars = other.limits.split_max_chars;
-        }
-
-        if !other.logging.level.is_empty() {
-            self.logging.level = other.logging.level;
-        }
-        if !other.logging.format.is_empty() {
-            self.logging.format = other.logging.format;
-        }
-        if !other.logging.output.is_empty() {
-            self.logging.output = other.logging.output;
-        }
-        if other.logging.file.is_some() {
-            self.logging.file = other.logging.file;
-        }
-
-        debug!("Global configuration merged successfully");
     }
 }
 
@@ -921,6 +880,38 @@ mod tests {
     }
 
     #[test]
+    fn test_empty_toml_matches_default() {
+        let parsed: GlobalConfig = toml::from_str("").expect("empty toml should parse");
+        let default = GlobalConfig::default();
+        assert_eq!(parsed.provider.to_string(), default.provider.to_string());
+        assert_eq!(parsed.deeplx.api_url, default.deeplx.api_url);
+        assert_eq!(parsed.deeplx.rate_limit, default.deeplx.rate_limit);
+        assert_eq!(parsed.limits.rate_limit, default.limits.rate_limit);
+        assert_eq!(parsed.logging.level, default.logging.level);
+    }
+
+    #[test]
+    fn test_deeplx_unresolved_api_key_is_invalid() {
+        let mut config = GlobalConfig::default();
+        config.deeplx.api_key = Some("${DEEPLX_API_KEY}".to_string());
+        let err = config.validate().expect_err("unresolved key must fail");
+        assert!(err.contains("unresolved placeholder"), "got: {}", err);
+    }
+
+    #[test]
+    fn test_validate_effective_providers_uses_project_provider() {
+        use crate::config::project::ProjectConfig;
+
+        let global = GlobalConfig::default();
+        let mut project = ProjectConfig::default();
+        project.translate.provider = ProviderType::LLM;
+        let err = global
+            .validate_effective_providers(&project)
+            .expect_err("unconfigured LLM must fail");
+        assert!(err.contains("LLM"), "got: {}", err);
+    }
+
+    #[test]
     fn test_validate_empty_providers() {
         let mut config = GlobalConfig {
             enabled_providers: Vec::new(),
@@ -1043,37 +1034,6 @@ mod tests {
         std::env::remove_var("DEEPLX_API_KEY");
         std::env::remove_var("TENCENT_SECRET_ID");
         std::env::remove_var("TENCENT_SECRET_KEY");
-    }
-
-    #[test]
-    fn test_merge_config() {
-        let mut base = GlobalConfig::default();
-        base.deeplx.api_url = "http://localhost:1188".to_string();
-        base.deeplx.rate_limit = 10;
-
-        let other = GlobalConfig {
-            provider: ProviderType::LLM,
-            enabled_providers: vec!["llm".to_string()],
-            deeplx: DeepLXConfig {
-                api_url: "https://new-url.com".to_string(),
-                api_key: Some("new-key".to_string()),
-                proxy_url: None,
-                rate_limit: 20,
-                max_retries: 5,
-            },
-            llm: LLMGlobalConfig::default(),
-            tencent: TencentConfig::default(),
-            logging: LoggingConfig::default(),
-            limits: LimitConfig::default(),
-        };
-
-        base.merge(other);
-
-        assert_eq!(base.provider.to_string(), "llm");
-        assert_eq!(base.deeplx.api_url, "https://new-url.com");
-        assert_eq!(base.deeplx.api_key.unwrap(), "new-key");
-        assert_eq!(base.deeplx.rate_limit, 20);
-        assert_eq!(base.deeplx.max_retries, 5);
     }
 
     #[test]

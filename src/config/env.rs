@@ -94,14 +94,15 @@ impl EnvLoader {
     /// - .env
     /// - .env.* (except .env.example)
     ///
-    /// Returns file names (not full paths).
+    /// Returns full paths so that loading does not depend on the current
+    /// working directory.
     pub fn find_env_files_in_directory(dir: &Path) -> Vec<String> {
         let mut files = Vec::new();
 
         // First check for .env
         let env_file = dir.join(".env");
         if env_file.exists() {
-            files.push(".env".to_string());
+            files.push(env_file.to_string_lossy().to_string());
         }
 
         // Check for .env.* files
@@ -111,7 +112,7 @@ impl EnvLoader {
                 if path.is_file() {
                     if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                         if name.starts_with(".env.") && !name.ends_with(".example") {
-                            files.push(name.to_string());
+                            files.push(path.to_string_lossy().to_string());
                         }
                     }
                 }
@@ -154,8 +155,10 @@ impl Default for EnvLoader {
 ///
 /// This function replaces environment variable placeholders with their values.
 /// Supported formats:
-/// - `${VAR_NAME}`
-/// - `$VAR_NAME`
+/// - `${VAR_NAME}`: expanded when set; kept as-is when not set
+/// - `${VAR_NAME:-default}`: uses `default` when the variable is unset or empty
+/// - `$VAR_NAME`: bare form, restricted to upper-case names so that literals
+///   such as `$foo` or `$5` are not treated as variables
 ///
 /// # Arguments
 ///
@@ -164,7 +167,8 @@ impl Default for EnvLoader {
 /// # Returns
 ///
 /// The expanded string with placeholders replaced by actual environment variable values.
-/// If an environment variable is not set, the placeholder is kept as-is.
+/// If an environment variable is not set and no default is provided, the
+/// placeholder is kept as-is.
 ///
 /// # Examples
 ///
@@ -173,24 +177,33 @@ impl Default for EnvLoader {
 /// std::env::set_var("TEST_VAR", "hello");
 /// let result = expand_env_vars("${TEST_VAR} world");
 /// assert_eq!(result, "hello world");
+/// assert_eq!(expand_env_vars("${MISSING_VAR:-fallback}"), "fallback");
 /// ```
 pub fn expand_env_vars(input: &str) -> String {
     debug!(
         input = %input,
         "Expanding environment variables"
     );
-    let re = Regex::new(r"\$\{(\w+)\}|\$([A-Z_][A-Z0-9_]*)").expect("Invalid regex pattern");
+    let re = Regex::new(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Z_][A-Z0-9_]*)")
+        .expect("Invalid regex pattern");
     let result = re
         .replace_all(input, |caps: &regex::Captures| {
-            let var_name = caps
-                .get(1)
-                .or_else(|| caps.get(2))
-                .map(|m| m.as_str())
-                .unwrap_or("");
-            std::env::var(var_name).unwrap_or_else(|_| {
-                // If environment variable is not set, keep the placeholder
-                caps.get(0).map(|m| m.as_str()).unwrap_or("").to_string()
-            })
+            if let Some(name) = caps.get(1) {
+                let default = caps.get(2).map(|m| m.as_str());
+                match std::env::var(name.as_str()) {
+                    Ok(value) if default.is_none() || !value.is_empty() => value,
+                    _ => default
+                        .map(|d| d.to_string())
+                        .unwrap_or_else(|| whole_match(caps)),
+                }
+            } else {
+                let var_name = caps.get(3).map(|m| m.as_str()).unwrap_or("");
+                match std::env::var(var_name) {
+                    Ok(value) => value,
+                    // If environment variable is not set, keep the placeholder
+                    Err(_) => whole_match(caps),
+                }
+            }
         })
         .to_string();
 
@@ -199,6 +212,10 @@ pub fn expand_env_vars(input: &str) -> String {
         "Environment variables expanded"
     );
     result
+}
+
+fn whole_match(caps: &regex::Captures) -> String {
+    caps.get(0).map(|m| m.as_str()).unwrap_or("").to_string()
 }
 
 /// Check if a string contains environment variable placeholders
@@ -211,7 +228,8 @@ pub fn expand_env_vars(input: &str) -> String {
 ///
 /// `true` if the string contains placeholders, `false` otherwise.
 pub fn has_env_vars(input: &str) -> bool {
-    let re = Regex::new(r"\$\{(\w+)\}|\$([A-Z_][A-Z0-9_]*)").expect("Invalid regex pattern");
+    let re = Regex::new(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Z_][A-Z0-9_]*)")
+        .expect("Invalid regex pattern");
     re.is_match(input)
 }
 
@@ -296,6 +314,15 @@ mod tests {
         assert_eq!(expand_env_vars("$TEST_VAR $ANOTHER_VAR"), "hello world");
         assert_eq!(expand_env_vars("${MISSING_VAR}"), "${MISSING_VAR}");
         assert_eq!(expand_env_vars("$MISSING_VAR"), "$MISSING_VAR");
+        // Default syntax: `${VAR:-default}` uses the default when unset or empty.
+        assert_eq!(expand_env_vars("${MISSING_VAR:-fallback}"), "fallback");
+        assert_eq!(expand_env_vars("${TEST_VAR:-fallback}"), "hello");
+        std::env::set_var("EMPTY_DEFAULT_VAR", "");
+        assert_eq!(
+            expand_env_vars("${EMPTY_DEFAULT_VAR:-fallback}"),
+            "fallback"
+        );
+        assert_eq!(expand_env_vars("${MISSING_VAR:-}"), "");
         // Bare lowercase / digit-prefixed tokens are not treated as env vars,
         // avoiding accidental expansion of regexes or literals like `$foo`.
         assert_eq!(expand_env_vars("$foo"), "$foo");
@@ -393,8 +420,12 @@ mod tests {
         let files = EnvLoader::find_env_files_in_directory(temp_dir.path());
 
         assert_eq!(files.len(), 2);
-        assert!(files.contains(&".env".to_string()));
-        assert!(files.contains(&".env.local".to_string()));
-        assert!(!files.contains(&".env.example".to_string()));
+        assert!(files.iter().any(|p| p.ends_with(".env")));
+        assert!(files.iter().any(|p| p.ends_with(".env.local")));
+        assert!(!files.iter().any(|p| p.ends_with(".env.example")));
+        // Full paths are returned so loading does not depend on the CWD.
+        assert!(files
+            .iter()
+            .all(|p| p.contains(temp_dir.path().to_str().unwrap())));
     }
 }

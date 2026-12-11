@@ -102,18 +102,17 @@ replace_env_vars_in_nested_map(&mut nested_config)
 
 **职责**：
 - 配置文件加载
-- 多格式支持（TOML, YAML, JSON）
-- 配置验证和合并
+- TOML 解析与字段级环境变量展开
+- 配置验证与项目日志覆盖
 
 **支持格式**：
-- `.toml`：默认格式，人类友好
-- `.yaml` / `.yml`：广泛使用
-- `.json`：机器友好
+- `.toml`：唯一支持的配置格式（人类友好，Rust 生态原生）
 
 **设计要点**：
-- 自动检测文件格式
+- 仅解析 TOML，不做多格式自动检测
+- 先解析再按字段展开环境变量
 - 配置验证确保有效性
-- 支持多个配置文件合并
+- 项目日志以 `LoggingConfigPatch` 覆盖全局日志
 
 ### 5. Config Hash
 
@@ -198,9 +197,11 @@ api_key = "${DEEPLX_API_KEY}"
 ```
 
 **设计原则**：
+- TOML 解析完成后再按字段展开，避免含引号/换行的值破坏语法
 - 支持嵌套环境变量
-- 环境变量未找到时保留原始字符串
-- 支持默认值语法：${VAR_NAME:-default}
+- 环境变量未找到且无默认值时保留原始字符串
+- 支持默认值语法：${VAR_NAME:-default}（变量未设置或为空时使用默认值）
+- 裸 `$VAR` 仅匹配全大写变量名，避免误伤正则/字面量
 
 ### 4. 配置验证
 
@@ -247,7 +248,7 @@ fn default_target_lang() -> String {
 
 ## 配置示例
 
-### 全局配置 (`.translate/config.toml`)
+### 全局配置 (`translator.toml`)
 
 ```toml
 [deeplx]
@@ -276,7 +277,7 @@ rate_limit = 60  # requests per minute
 split_max_chars = 2000
 ```
 
-### 项目配置 (`.translate.toml`)
+### 项目配置 (`.translator.toml`)
 
 ```toml
 [translate]
@@ -297,14 +298,15 @@ max_length = 10000
 exclude_keywords = ["TODO", "FIXME"]
 
 [cache]
-mode = "binary"
 enabled = true
-max_size_mb = 100
+mode = "local"
+directory = ".translator"
+format = "binary"
 
 [writer]
 preview_only = false
 backup = true
-backup_dir = ".translate/backups"
+backup_dir = ".translator/backups"
 
 [extraction]
 comments = true
@@ -318,10 +320,14 @@ string_literals = false
 use codebase_translate::config::{ConfigLoader, GlobalConfig, ProjectConfig};
 
 // 加载全局配置
-let global_config = ConfigLoader::load_global(".translate/config.toml")?;
+let global_config = ConfigLoader::new()
+    .with_global_config("~/.config/codebase-translate/translator.toml")
+    .load_global()?;
 
-// 加载项目配置
-let project_config = ConfigLoader::load_project(".translate.toml")?;
+// 加载项目配置（从目标路径向上发现）
+let project_config = ConfigLoader::new()
+    .with_project_search_root("./my-project")
+    .load_project()?;
 
 // 环境变量已自动替换
 let api_key = &global_config.deeplx.api_key;

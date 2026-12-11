@@ -3,14 +3,16 @@
 # 本配置文件用于 Codebase Translate 工具的全局设置
 #
 # 配置文件位置（按优先级搜索）：
-#   1. 环境变量 TRANSLATOR_CONFIG_HOME 指定的目录
-#   2. 可执行文件所在目录（exe 同目录）
-#   3. 当前工作目录
-#   4. 用户配置目录：~/.config/codebase-translate/ (Linux/Mac) 或 %APPDATA%/codebase-translate/ (Windows)
+#   1. 环境变量 TRANSLATOR_CONFIG_HOME 指定的目录（translator.toml，兼容 config.toml）
+#   2. 当前工作目录（仅 translator.toml，避免误读其他工具的 config.toml）
+#   3. 用户配置目录（translator.toml，兼容 config.toml）
+#   4. 可执行文件所在目录（translator.toml）
+#   用户配置目录：~/.config/codebase-translate/ (Linux/Mac) 或 %APPDATA%/codebase-translate/ (Windows)
 #
 # 安全提示：
 #   - 不要在此文件中直接写入 API 密钥等敏感信息
 #   - 使用环境变量占位符，如 ${OPENAI_API_KEY}
+#   - 支持默认值语法，如 ${OPENAI_API_KEY:-sk-default}
 #   - 将实际的 API 密钥写入同目录的 .env 文件中
 
 # 启用的翻译器列表（支持多个）

@@ -52,7 +52,7 @@ fn init_global_config(_loader: &ConfigLoader, force: bool) -> Result<()> {
     let config_path = dirs::config_dir()
         .map(|mut p| {
             p.push("codebase-translate");
-            p.push("config.toml");
+            p.push("translator.toml");
             p
         })
         .ok_or_else(|| {

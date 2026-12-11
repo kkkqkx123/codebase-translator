@@ -1,6 +1,6 @@
 # Codebase Translate 全局配置示例
 # ---------------------------------------------------------------------------
-# install.sh 会将其复制为 <config_dir>/config.toml（默认 ~/.config/codebase-translate/config.toml）。
+# install.sh 会将其复制为 <config_dir>/translator.toml（默认 ~/.config/codebase-translate/translator.toml）。
 # 安全提示：请勿在此写入明文密钥；使用 ${VAR} 占位，并在同目录 .env 中提供真实值。
 # ---------------------------------------------------------------------------
 

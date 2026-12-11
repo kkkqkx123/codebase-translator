@@ -117,6 +117,17 @@ impl Command for DetectArgs {
 
         Ok(())
     }
+
+    fn get_project_path(&self) -> Option<&str> {
+        // If path is a file, return its parent directory so that project
+        // config discovery starts next to the file.
+        let path = std::path::Path::new(&self.path);
+        if path.is_file() {
+            path.parent().and_then(|p| p.to_str()).or(Some("."))
+        } else {
+            Some(&self.path)
+        }
+    }
 }
 
 impl DetectArgs {

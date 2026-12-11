@@ -1,7 +1,7 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used))]
 
 use clap::{Parser as ClapParser, Subcommand};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tracing::info;
 
 use codebase_translate::{
@@ -74,6 +74,17 @@ fn main() {
     }
 }
 
+/// Directory used to discover `.translator.toml` for commands that operate on
+/// an explicit target path.
+fn project_search_root(cli: &Cli) -> Option<PathBuf> {
+    match &cli.command {
+        Some(Commands::Translate(args)) => Some(PathBuf::from(&args.path)),
+        Some(Commands::Verify(args)) => args.get_project_path().map(PathBuf::from),
+        Some(Commands::Detect(args)) => args.get_project_path().map(PathBuf::from),
+        _ => None,
+    }
+}
+
 fn run() -> Result<()> {
     let cli = Cli::parse();
 
@@ -84,6 +95,11 @@ fn run() -> Result<()> {
     }
     if let Some(global_config_path) = &cli.global_config {
         loader = loader.with_global_config(global_config_path);
+    }
+    if cli.config.is_none() {
+        if let Some(root) = project_search_root(&cli) {
+            loader = loader.with_project_search_root(root);
+        }
     }
 
     let (mut global_config, project_config) = loader.load()?;
