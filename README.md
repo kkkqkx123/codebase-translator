@@ -70,9 +70,9 @@ translator translate [PATH] [OPTIONS]
 **常用选项**:
 - `--target-lang <LANG>`: 目标语言代码（如 `en`, `zh`）
 - `--source-langs <LANGS>`: 源语言（逗号分隔）
-- `--provider <PROVIDER>`: 翻译提供商（`deeplx`, `llm`, `tencent`）
-- `--include <PATTERNS>`: 包含模式（逗号分隔的 glob）
-- `--exclude <PATTERNS>`: 排除模式（逗号分隔的 glob）
+- `--provider <PROVIDER>`: 翻译提供商（`deeplx`, `llm`, `tencent`），指定后本次运行仅使用该提供商
+- `--include <PATTERNS>`: 包含模式（可重复或逗号分隔的 glob）
+- `--exclude <PATTERNS>`: 排除模式（可重复或逗号分隔的 glob）
 - `--concurrency <N>`: 并行处理的文件数
 - `--batch-size <N>`: 每次翻译请求包含的文本条数
 - `--dry-run`: 仅预览，不修改文件
@@ -87,6 +87,9 @@ translator translate . --provider llm
 
 # 只翻译特定文件类型
 translator translate . --include "*.rs,*.py"
+
+# 可重复传参与逗号分隔等价
+translator translate . --include "*.rs" --include "*.py"
 
 # 预览修改并限制并发
 translator translate . --dry-run --concurrency 2
@@ -106,14 +109,13 @@ translator init [OPTIONS]
 
 ### cache
 
-管理翻译缓存。
+查看翻译缓存统计（只读命令，清理缓存请使用 `clean --cache`）。
 
 ```bash
 translator cache [OPTIONS]
 ```
 
 **选项**:
-- `--clear`: 清除所有缓存
 - `--detailed`: 显示详细缓存条目
 
 ### validate
@@ -133,11 +135,15 @@ translator verify [PATH] [OPTIONS]
 ```
 
 **选项**:
-- `--pattern, -P <PATTERN>`: 按模式名称过滤
-- `--extension, -E <EXT>`: 按文件扩展名过滤
-- `--category, -k <CATEGORY>`: 按类别过滤（comment, docstring, error）
-- `--search, -s <TEXT>`: 搜索特定文本
-- `--format, -F <FORMAT>`: 输出格式（table, json, csv）
+- `--pattern <PATTERN>`: 按模式名称过滤
+- `--extension <EXT>`: 按文件扩展名过滤
+- `--category <CATEGORY>`: 按类别过滤（comment, docstring, error）
+- `--search <TEXT>`: 搜索特定文本
+- `--format <FORMAT>`: 输出格式（table, json, csv）
+- `--output <FILE>`: 结果写入文件（默认 stdout）
+- `--detailed <BOOL>`: 显示详细匹配信息（默认 true，`--detailed=false` 关闭）
+- `--all, -a`: 显示所有潜在匹配（含被翻译管线过滤掉的项，并标注 TRANSLATE yes/no）
+- `--show-stats <BOOL>`: 显示统计摘要（默认 true，`--show-stats=false` 关闭）
 
 ### clean
 
@@ -152,6 +158,8 @@ translator clean [OPTIONS]
 - `--backup`: 清理备份文件
 - `--all`: 清理缓存和备份文件
 - `--older-than <DAYS>`: 只清理超过 N 天的文件
+- `--dry-run`: 预览将删除的内容
+- `--backup-dir <DIR>`: 备份目录路径（默认回退项目配置）
 
 ### status
 

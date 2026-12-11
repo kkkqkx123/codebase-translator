@@ -29,9 +29,6 @@ pub struct CleanArgs {
 
     #[arg(long, help = "Backup directory path")]
     pub backup_dir: Option<String>,
-
-    #[arg(long, help = "Cache directory path")]
-    pub cache_dir: Option<String>,
 }
 
 impl Command for CleanArgs {
@@ -78,19 +75,12 @@ fn clean_cache_files(
 ) -> Result<()> {
     info!("Cleaning cache files...");
 
-    let cache_dir = if let Some(dir) = &args.cache_dir {
-        PathBuf::from(dir)
-    } else {
-        current_dir.join(&project_config.cache.directory)
-    };
-
-    debug!(cache_dir = %cache_dir.display(), "Cache directory");
-
-    if !cache_dir.exists() {
-        info!("Cache directory does not exist: {}", cache_dir.display());
-        return Ok(());
-    }
-
+    // NOTE: the binary cache always stores its file under the project-local
+    // `.translator` directory (see `cache::util::resolve_cache_dir`), so cache
+    // cleanup always targets that real location. There is intentionally no
+    // `--cache-dir` override: it previously only affected the existence check
+    // and dry-run listing while `cache.clear()` still wiped the configured
+    // cache, silently disagreeing with the user's expectation.
     debug!("Creating cache instance");
     let cache = CacheFactory::create(
         &project_config.cache,
@@ -100,11 +90,27 @@ fn clean_cache_files(
     if args.dry_run {
         debug!("Retrieving cache entries for dry run");
         let entries = cache.list_entries()?;
-        let filtered = filter_by_age(&entries, args.older_than, &cache_dir)?;
+        let filtered = filter_by_age(&entries, args.older_than, current_dir)?;
         info!("Dry run: would delete {} cache entries", filtered.len());
         for entry in filtered {
             info!("  - {}", entry.file_path);
         }
+    } else if args.older_than.is_some() {
+        // Selective clean: invalidate only entries whose source files are
+        // older than the threshold. This branch previously called
+        // `cache.clear()`, silently ignoring `--older-than` and wiping
+        // everything, so it is deliberately filter-aware now.
+        let entries = cache.list_entries()?;
+        let filtered = filter_by_age(&entries, args.older_than, current_dir)?;
+        info!(
+            older_than_days = args.older_than.unwrap_or(0),
+            "Deleting cache entries matching the age threshold"
+        );
+        for entry in &filtered {
+            info!("  - {}", entry.file_path);
+            cache.invalidate(&entry.file_hash)?;
+        }
+        info!("Deleted {} cache entries", filtered.len());
     } else {
         debug!("Clearing cache");
         cache.clear()?;
@@ -191,10 +197,16 @@ fn find_backup_files(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(backup_files)
 }
 
+/// Filter entries by the modification time of their source files.
+///
+/// `project_root` is the directory that `entry.file_path` is relative to (the
+/// source project root), so mtimes are checked where the sources actually
+/// live. Joining them under the cache directory (the previous behavior)
+/// almost never resolved to an existing file and made the filter a no-op.
 fn filter_by_age(
     entries: &[crate::core::models::CacheEntryInfo],
     older_than_days: Option<u32>,
-    cache_dir: &Path,
+    project_root: &Path,
 ) -> Result<Vec<crate::core::models::CacheEntryInfo>> {
     if older_than_days.is_none() {
         return Ok(entries.to_vec());
@@ -205,7 +217,7 @@ fn filter_by_age(
     let mut filtered = Vec::new();
 
     for entry in entries {
-        let file_path = cache_dir.join(&entry.file_path);
+        let file_path = project_root.join(&entry.file_path);
         if let Ok(metadata) = std::fs::metadata(&file_path) {
             if let Ok(modified) = metadata.modified() {
                 let modified_time = chrono::DateTime::<chrono::Utc>::from(modified);
@@ -299,7 +311,6 @@ mod tests {
             older_than: None,
             dry_run: false,
             backup_dir: None,
-            cache_dir: None,
         };
 
         assert!(!args.cache);
@@ -318,7 +329,6 @@ mod tests {
             older_than: Some(7),
             dry_run: true,
             backup_dir: Some("/tmp/backups".to_string()),
-            cache_dir: Some("/tmp/cache".to_string()),
         };
 
         assert!(args.cache);
@@ -327,7 +337,6 @@ mod tests {
         assert_eq!(args.older_than, Some(7));
         assert!(args.dry_run);
         assert_eq!(args.backup_dir, Some("/tmp/backups".to_string()));
-        assert_eq!(args.cache_dir, Some("/tmp/cache".to_string()));
     }
 
     #[test]
@@ -402,7 +411,6 @@ mod tests {
 
         let temp_dir = std::env::temp_dir();
         let result = filter_by_age(&entries, None, &temp_dir).expect("Failed to filter by age");
-
         assert_eq!(result.len(), 2);
     }
 
@@ -416,7 +424,6 @@ mod tests {
             older_than: None,
             dry_run: false,
             backup_dir: None,
-            cache_dir: None,
         };
 
         let result = execute_clean_command(&project_config, &args);
@@ -433,7 +440,6 @@ mod tests {
             older_than: None,
             dry_run: false,
             backup_dir: None,
-            cache_dir: None,
         };
 
         let result = execute_clean_command(&project_config, &args);
@@ -450,7 +456,6 @@ mod tests {
             older_than: None,
             dry_run: false,
             backup_dir: None,
-            cache_dir: None,
         };
 
         let result = execute_clean_command(&project_config, &args);
@@ -469,7 +474,6 @@ mod tests {
             older_than: None,
             dry_run: false,
             backup_dir: Some(temp_dir.to_string_lossy().to_string()),
-            cache_dir: None,
         };
 
         let result = execute_clean_command(&project_config, &args);
@@ -491,7 +495,6 @@ mod tests {
             older_than: None,
             dry_run: true,
             backup_dir: Some(temp_dir.to_string_lossy().to_string()),
-            cache_dir: None,
         };
 
         let result = execute_clean_command(&project_config, &args);
@@ -514,10 +517,150 @@ mod tests {
             older_than: None,
             dry_run: false,
             backup_dir: None,
-            cache_dir: None,
         };
 
         let result = args.execute(&global_config, &project_config);
         assert!(result.is_ok());
+    }
+
+    /// Regression for `clean --cache --older-than N` (non dry-run): only the
+    /// entries whose source files are older than the threshold must be
+    /// invalidated instead of wiping the whole cache.
+    #[test]
+    fn test_clean_cache_older_than_is_selective() {
+        use crate::core::models::{CacheConfig, CacheEntry};
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "translator_test_clean_selective_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("Time went backwards")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp_dir).expect("Failed to create temp project dir");
+
+        let old_file = temp_dir.join("old.rs");
+        let new_file = temp_dir.join("new.rs");
+        std::fs::write(&old_file, "fn old() {}").expect("Failed to write old file");
+        std::fs::write(&new_file, "fn new() {}").expect("Failed to write new file");
+
+        // Age the first file 30 days into the past (beyond the 7-day threshold).
+        let old_mtime = SystemTime::now() - Duration::from_secs(30 * 24 * 3600);
+        let times = std::fs::FileTimes::new()
+            .set_accessed(old_mtime)
+            .set_modified(old_mtime);
+        std::fs::File::options()
+            .write(true)
+            .open(&old_file)
+            .expect("Failed to open old file")
+            .set_times(times)
+            .expect("Failed to age old file");
+
+        let cache_config = CacheConfig {
+            enabled: true,
+            ..CacheConfig::default()
+        };
+        let cache = CacheFactory::create(&cache_config, temp_dir.to_string_lossy().as_ref())
+            .expect("Failed to create cache");
+
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("Time went backwards")
+            .as_secs() as i64;
+        let entry = |hash: &str, path: &str| CacheEntry {
+            file_hash: hash.to_string(),
+            file_path: path.to_string(),
+            last_modified: now_secs,
+            is_translated: true,
+            translation_timestamp: now_secs,
+            created_at: SystemTime::now(),
+            cache_mode: "local".to_string(),
+            project_fingerprint: "test".to_string(),
+            config_hash: "test".to_string(),
+        };
+        cache
+            .set(&entry(&"a".repeat(64), "old.rs"))
+            .expect("Failed to set old entry");
+        cache
+            .set(&entry(&"b".repeat(64), "new.rs"))
+            .expect("Failed to set new entry");
+
+        let project_config = create_test_project_config();
+        let args = CleanArgs {
+            cache: true,
+            backup: false,
+            all: false,
+            older_than: Some(7),
+            dry_run: false,
+            backup_dir: None,
+        };
+
+        let result = clean_cache_files(&project_config, &args, &temp_dir);
+        assert!(result.is_ok());
+
+        // `clean_cache_files` builds its own cache instance; reload from disk
+        // (a fresh instance) to assert against the persisted state, since the
+        // writer instance above keeps stale in-memory offsets after another
+        // instance rewrote the file.
+        let reloaded = CacheFactory::create(&cache_config, temp_dir.to_string_lossy().as_ref())
+            .expect("Failed to reload cache");
+        let remaining = reloaded.list_entries().expect("Failed to list entries");
+        let hashes: Vec<&str> = remaining.iter().map(|e| e.file_hash.as_str()).collect();
+        assert!(
+            hashes == vec![&"b".repeat(64)],
+            "only the old entry must be invalidated, got: {:?}",
+            hashes
+        );
+
+        cleanup_temp_dir(&temp_dir);
+    }
+
+    /// `filter_by_age` must resolve entry paths against the project root (where
+    /// the sources live), not the cache directory.
+    #[test]
+    fn test_filter_by_age_uses_project_root_mtime() {
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "translator_test_filter_mtime_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("Time went backwards")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp_dir).expect("Failed to create temp project dir");
+
+        let old_file = temp_dir.join("old.rs");
+        std::fs::write(&old_file, "fn old() {}").expect("Failed to write old file");
+        let old_mtime = SystemTime::now() - Duration::from_secs(30 * 24 * 3600);
+        let times = std::fs::FileTimes::new()
+            .set_accessed(old_mtime)
+            .set_modified(old_mtime);
+        std::fs::File::options()
+            .write(true)
+            .open(&old_file)
+            .expect("Failed to open old file")
+            .set_times(times)
+            .expect("Failed to age old file");
+
+        let entries = vec![crate::core::models::CacheEntryInfo {
+            file_hash: "h1".to_string(),
+            file_path: "old.rs".to_string(),
+        }];
+
+        let filtered = filter_by_age(&entries, Some(7), &temp_dir).expect("Failed to filter");
+        assert_eq!(filtered.len(), 1, "the aged source file must be selected");
+
+        let recent = vec![crate::core::models::CacheEntryInfo {
+            file_hash: "h2".to_string(),
+            file_path: "missing_or_new.rs".to_string(),
+        }];
+        let not_filtered = filter_by_age(&recent, Some(7), &temp_dir).expect("Failed to filter");
+        assert!(not_filtered.is_empty(), "recent/missing files must be kept");
+
+        cleanup_temp_dir(&temp_dir);
     }
 }

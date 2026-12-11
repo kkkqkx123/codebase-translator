@@ -1,5 +1,5 @@
 use clap::Parser;
-use tracing::{debug, info};
+use tracing::debug;
 
 use crate::{
     cache::CacheFactory,
@@ -9,26 +9,23 @@ use crate::{
 
 use super::Command;
 
+/// Show translation cache statistics (read-only).
+///
+/// Clearing the cache is handled by the `clean` command (`clean --cache`),
+/// which additionally supports age filtering and dry runs.
 #[derive(Parser, Debug)]
 pub struct CacheArgs {
-    #[arg(long, help = "Clear cache")]
-    pub clear: bool,
-
     #[arg(long, help = "Show detailed cache entries")]
     pub detailed: bool,
 }
 
 impl Command for CacheArgs {
     fn execute(&self, _global_config: &GlobalConfig, project_config: &ProjectConfig) -> Result<()> {
-        execute_cache_command(project_config, self.clear, self.detailed)
+        execute_cache_command(project_config, self.detailed)
     }
 }
 
-fn execute_cache_command(
-    project_config: &ProjectConfig,
-    clear: bool,
-    detailed: bool,
-) -> Result<()> {
+fn execute_cache_command(project_config: &ProjectConfig, detailed: bool) -> Result<()> {
     let current_dir = std::env::current_dir()?;
     debug!(
         cache_dir = %project_config.cache.directory,
@@ -40,24 +37,21 @@ fn execute_cache_command(
         current_dir.to_string_lossy().as_ref(),
     )?;
 
-    if clear {
-        info!("Starting cache clear operation");
-        cache.clear()?;
-        info!("Cache cleared successfully");
-    } else {
-        debug!("Retrieving cache statistics");
-        let stats = cache.stats()?;
-        info!("Cache statistics:");
-        info!("  Total entries: {}", stats.entry_count);
-        info!("  Total size: {} bytes", stats.total_size);
+    debug!("Retrieving cache statistics");
+    let stats = cache.stats()?;
+    // Statistics are the user-facing payload of this command, so they are
+    // written directly to stdout instead of the tracing log; this keeps the
+    // output visible even when `logging.output = "file"` filters info events.
+    quiet_print!("Cache statistics:");
+    quiet_print!("  Total entries: {}", stats.entry_count);
+    quiet_print!("  Total size: {} bytes", stats.total_size);
 
-        if detailed {
-            debug!("Retrieving detailed cache entries");
-            let entries = cache.list_entries()?;
-            info!("  Detailed entries:");
-            for entry in entries {
-                info!("    - {}: {}", entry.file_hash, entry.file_path);
-            }
+    if detailed {
+        debug!("Retrieving detailed cache entries");
+        let entries = cache.list_entries()?;
+        quiet_print!("  Detailed entries:");
+        for entry in entries {
+            quiet_print!("    - {}: {}", entry.file_hash, entry.file_path);
         }
     }
 

@@ -27,11 +27,13 @@ pub struct TranslateArgs {
     #[arg(short, long, value_name = "PROVIDER")]
     pub provider: Option<String>,
 
-    #[arg(long, value_name = "PATTERNS")]
-    pub include: Option<String>,
+    /// Include patterns (glob), repeatable or comma-separated
+    #[arg(long, value_delimiter = ',', value_name = "PATTERNS")]
+    pub include: Vec<String>,
 
-    #[arg(long, value_name = "PATTERNS")]
-    pub exclude: Option<String>,
+    /// Exclude patterns (glob), repeatable or comma-separated
+    #[arg(long, value_delimiter = ',', value_name = "PATTERNS")]
+    pub exclude: Vec<String>,
 
     #[arg(long, value_name = "N")]
     pub concurrency: Option<usize>,
@@ -60,15 +62,18 @@ impl Command for TranslateArgs {
         if let Some(prov) = &self.provider {
             let provider = prov.parse().map_err(TranslateError::InvalidArgument)?;
             project_config.translate.provider = provider;
+            // An explicitly selected provider means "use only this provider for
+            // this run": scope the global multi-provider pool down to a single
+            // entry so that `resolve_provider_names` (which prefers
+            // `enabled_providers`) honors the CLI choice. `global_config` is a
+            // run-local copy, so the on-disk global config is never modified.
             global_config.enabled_providers = vec![provider.to_string()];
         }
-        if let Some(inc) = &self.include {
-            project_config.include.patterns =
-                inc.split(',').map(|s| s.trim().to_string()).collect();
+        if !self.include.is_empty() {
+            project_config.include.patterns = self.include.clone();
         }
-        if let Some(exc) = &self.exclude {
-            project_config.exclude.patterns =
-                exc.split(',').map(|s| s.trim().to_string()).collect();
+        if !self.exclude.is_empty() {
+            project_config.exclude.patterns = self.exclude.clone();
         }
         if let Some(concurrency) = self.concurrency {
             project_config.translate.concurrency = concurrency.max(1);

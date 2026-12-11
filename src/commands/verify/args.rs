@@ -21,16 +21,20 @@ pub struct VerifyArgs {
     #[arg(default_value = ".", value_name = "PATH")]
     pub path: String,
 
-    #[arg(short, long, value_name = "PATTERN")]
+    /// Filter by pattern name
+    #[arg(long, value_name = "PATTERN")]
     pub pattern: Option<String>,
 
-    #[arg(short, long, value_name = "EXT")]
+    /// Filter by file extension
+    #[arg(long, value_name = "EXT")]
     pub extension: Option<String>,
 
-    #[arg(short = 'k', long, value_name = "CATEGORY")]
+    /// Filter by category (comment, docstring, error)
+    #[arg(long, value_name = "CATEGORY")]
     pub category: Option<String>,
 
-    #[arg(short, long, value_name = "TEXT")]
+    /// Search for specific text
+    #[arg(long, value_name = "TEXT")]
     pub search: Option<String>,
 
     #[arg(short, long, default_value = "table", value_name = "FORMAT")]
@@ -39,20 +43,33 @@ pub struct VerifyArgs {
     #[arg(short, long, value_name = "FILE")]
     pub output: Option<String>,
 
-    #[arg(short, long, default_value = "true")]
+    /// Show detailed match information (--detailed=false to disable)
+    #[arg(
+        short = 'd',
+        long,
+        default_value = "true",
+        default_missing_value = "true",
+        num_args = 0..=1,
+        value_name = "BOOL",
+        action = clap::ArgAction::Set
+    )]
     pub detailed: bool,
 
     /// Show all potential matches, including ones filtered out by the real
     /// translation pipeline (each match is annotated with TRANSLATE yes/no)
-    #[arg(short = 'a', long, default_value = "false")]
+    #[arg(short = 'a', long)]
     pub all: bool,
 
-    #[arg(short = 'S', long, default_value = "true")]
+    /// Show statistics summary (--show-stats=false to disable)
+    #[arg(
+        long,
+        default_value = "true",
+        default_missing_value = "true",
+        num_args = 0..=1,
+        value_name = "BOOL",
+        action = clap::ArgAction::Set
+    )]
     pub show_stats: bool,
-
-    /// Suppress log output
-    #[arg(short, long, default_value = "false")]
-    pub quiet: bool,
 }
 
 impl Command for VerifyArgs {

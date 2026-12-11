@@ -14,7 +14,7 @@ use crate::{
 #[derive(Parser, Debug)]
 pub struct DetectArgs {
     /// Path to file or directory to detect
-    #[arg(value_name = "PATH")]
+    #[arg(default_value = ".", value_name = "PATH")]
     path: String,
 
     /// Language family/script to detect (cjk, cyrillic, latin, arabic, hebrew, greek)
@@ -29,16 +29,23 @@ pub struct DetectArgs {
     #[arg(long)]
     verbose: bool,
 
-    /// Include patterns (glob)
-    #[arg(long)]
+    /// Include patterns (glob), repeatable or comma-separated
+    #[arg(long, value_delimiter = ',', value_name = "PATTERNS")]
     include: Vec<String>,
 
-    /// Exclude patterns (glob)
-    #[arg(long)]
+    /// Exclude patterns (glob), repeatable or comma-separated
+    #[arg(long, value_delimiter = ',', value_name = "PATTERNS")]
     exclude: Vec<String>,
 
-    /// Respect .gitignore
-    #[arg(long, default_value = "true")]
+    /// Respect .gitignore (--respect-gitignore false to disable)
+    #[arg(
+        long,
+        default_value = "true",
+        default_missing_value = "true",
+        num_args = 0..=1,
+        value_name = "BOOL",
+        action = clap::ArgAction::Set
+    )]
     respect_gitignore: bool,
 }
 

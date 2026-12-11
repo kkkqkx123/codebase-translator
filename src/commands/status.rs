@@ -1,5 +1,4 @@
 use clap::Parser;
-use tracing::info;
 
 use crate::{
     config::{global::GlobalConfig, project::ProjectConfig},
@@ -26,66 +25,66 @@ fn show_status(
     project_config: &ProjectConfig,
     detailed: bool,
 ) -> Result<()> {
-    info!("=== Translation Service Status ===");
-    info!("");
+    quiet_print!("=== Translation Service Status ===");
+    quiet_print!("");
 
-    info!("Project Configuration:");
-    info!(
+    quiet_print!("Project Configuration:");
+    quiet_print!(
         "  Target Language: {}",
         project_config.translate.target_lang
     );
-    info!(
+    quiet_print!(
         "  Source Languages: {:?}",
         project_config.translate.source_langs
     );
-    info!(
+    quiet_print!(
         "  Project Provider (fallback): {:?}",
         project_config.translate.provider
     );
 
     // Effective providers are the single source of truth used at runtime.
     let providers = resolve_provider_names(global_config, project_config);
-    info!("  Effective Providers: {:?}", providers);
-    info!("");
+    quiet_print!("  Effective Providers: {:?}", providers);
+    quiet_print!("");
 
     for provider in &providers {
         match provider.to_lowercase().as_str() {
             "deeplx" => show_deeplx_status(global_config, detailed)?,
             "llm" => show_llm_status(global_config, detailed)?,
             "tencent" => show_tencent_status(global_config, detailed)?,
-            other => info!("  Unknown provider: {}", other),
+            other => quiet_print!("  Unknown provider: {}", other),
         }
     }
 
-    info!("");
-    info!("Cache Status:");
-    info!("  Enabled: {}", project_config.cache.enabled);
-    info!("  Directory: {}", project_config.cache.directory);
-    info!("");
+    quiet_print!("");
+    quiet_print!("Cache Status:");
+    quiet_print!("  Enabled: {}", project_config.cache.enabled);
+    quiet_print!("  Directory: {}", project_config.cache.directory);
+    quiet_print!("");
 
     Ok(())
 }
 
 fn show_deeplx_status(global_config: &GlobalConfig, detailed: bool) -> Result<()> {
-    info!("=== DeepLX Provider ===");
-    info!("  API URL: {}", global_config.deeplx.api_url);
-    info!("  Max Input Chars: Unlimited");
+    quiet_print!("=== DeepLX Provider ===");
+    quiet_print!("  API URL: {}", global_config.deeplx.api_url);
+    quiet_print!("  Max Input Chars: Unlimited");
 
     if detailed {
-        info!("  Status: Active");
+        quiet_print!("  Status: Active");
     }
-    info!("");
+    quiet_print!("");
 
     Ok(())
 }
 
 fn show_llm_status(global_config: &GlobalConfig, detailed: bool) -> Result<()> {
-    info!("=== LLM Provider ===");
-    info!("  Total Providers: {}", global_config.llm.providers.len());
-    info!("");
+    quiet_print!("=== LLM Provider ===");
+    quiet_print!("  Total Providers: {}", global_config.llm.providers.len());
+    quiet_print!("");
 
     if global_config.llm.providers.is_empty() {
-        info!("  No LLM providers configured");
+        quiet_print!("  No LLM providers configured");
         return Ok(());
     }
 
@@ -96,60 +95,60 @@ fn show_llm_status(global_config: &GlobalConfig, detailed: bool) -> Result<()> {
             let max_capacity = stats["max_capacity"].as_u64().unwrap_or(0);
             let strategy = stats["strategy"].as_str().unwrap_or("Unknown");
 
-            info!("  Capacity Threshold: {} chars", capacity_threshold);
-            info!("  Max Capacity: {} chars", max_capacity);
-            info!("  Selection Strategy: {}", strategy);
-            info!("");
+            quiet_print!("  Capacity Threshold: {} chars", capacity_threshold);
+            quiet_print!("  Max Capacity: {} chars", max_capacity);
+            quiet_print!("  Selection Strategy: {}", strategy);
+            quiet_print!("");
 
             if detailed {
-                info!("  Provider Details:");
+                quiet_print!("  Provider Details:");
                 if let Some(providers) = stats["providers"].as_array() {
                     for (idx, provider) in providers.iter().enumerate() {
-                        info!("    Provider {}:", idx + 1);
-                        info!("      ID: {}", provider["id"].as_str().unwrap_or("Unknown"));
-                        info!(
+                        quiet_print!("    Provider {}:", idx + 1);
+                        quiet_print!("      ID: {}", provider["id"].as_str().unwrap_or("Unknown"));
+                        quiet_print!(
                             "      Max Chars: {}",
                             provider["max_chars"].as_u64().unwrap_or(0)
                         );
-                        info!(
+                        quiet_print!(
                             "      Rate Limit: {}",
                             provider["rate_limit"].as_u64().unwrap_or(0)
                         );
                     }
                 }
-                info!("");
+                quiet_print!("");
             }
 
-            info!("  Routing Logic:");
-            info!(
+            quiet_print!("  Routing Logic:");
+            quiet_print!(
                 "    - Short texts (< {} chars): All providers",
                 capacity_threshold
             );
-            info!(
+            quiet_print!(
                 "    - Long texts (>= {} chars): Capable providers only",
                 capacity_threshold
             );
         }
         Ok(TranslatorImpl::DeepLX(_)) | Ok(TranslatorImpl::Tencent(_)) => {
-            info!("  Unexpected translator type");
+            quiet_print!("  Unexpected translator type");
         }
         Err(e) => {
-            info!("  Failed to initialize LLM translator: {}", e);
+            quiet_print!("  Failed to initialize LLM translator: {}", e);
         }
     }
 
-    info!("");
+    quiet_print!("");
 
     Ok(())
 }
 
 fn show_tencent_status(global_config: &GlobalConfig, detailed: bool) -> Result<()> {
-    info!("=== Tencent Cloud Provider ===");
-    info!("  Region: {}", global_config.tencent.region);
-    info!("  Max Input Chars: Unlimited");
+    quiet_print!("=== Tencent Cloud Provider ===");
+    quiet_print!("  Region: {}", global_config.tencent.region);
+    quiet_print!("  Max Input Chars: Unlimited");
 
     if detailed {
-        info!(
+        quiet_print!(
             "  Secret ID: {}",
             global_config
                 .tencent
@@ -157,9 +156,9 @@ fn show_tencent_status(global_config: &GlobalConfig, detailed: bool) -> Result<(
                 .as_deref()
                 .unwrap_or("Not configured")
         );
-        info!("  Status: Active");
+        quiet_print!("  Status: Active");
     }
-    info!("");
+    quiet_print!("");
 
     Ok(())
 }

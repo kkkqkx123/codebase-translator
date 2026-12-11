@@ -8,9 +8,10 @@ These options can be used with any command:
 
 | Option | Short | Description | Default |
 |--------|-------|-------------|---------|
-| `--config` | `-c` | Path to project configuration file | `.translator.toml` |
-| `--global-config` | - | Path to global configuration file | `~/.config/codebase-translate/config.toml` |
+| `--project-config` | - | Path to project configuration file (alias: `--config`) | `.translator.toml` |
+| `--global-config` | - | Path to global configuration file | `~/.config/codebase-translate/translator.toml` |
 | `--log-level` | - | Logging level (trace, debug, info, warn, error) | `info` |
+| `--quiet` | `-q` | Suppress all non-error terminal output | `false` |
 
 ## Commands
 
@@ -107,13 +108,13 @@ translator init --global --force
 **Output:**
 
 - Project config: Creates `.translator.toml` in current directory
-- Global config: Creates `~/.config/codebase-translate/config.toml`
+- Global config: Creates `~/.config/codebase-translate/translator.toml`
 
 ---
 
 ### cache
 
-Display cache statistics or clear the translation cache.
+Display cache statistics (read-only). To clear the cache, use `clean --cache`.
 
 **Usage:**
 ```bash
@@ -124,7 +125,6 @@ translator cache [OPTIONS]
 
 | Option | Short | Description | Default |
 |--------|-------|-------------|---------|
-| `--clear` | - | Clear all cache entries | `false` |
 | `--detailed` | - | Show detailed cache entries | `false` |
 
 **Examples:**
@@ -135,9 +135,6 @@ translator cache
 
 # Show detailed cache entries
 translator cache --detailed
-
-# Clear all cache
-translator cache --clear
 ```
 
 **Output:**
@@ -170,7 +167,7 @@ translator validate
 translator validate
 
 # Validate with specific config file
-translator validate --config .translator.toml
+translator validate --project-config .translator.toml
 ```
 
 **Validation Checks:**
@@ -211,14 +208,15 @@ translator verify [PATH] [OPTIONS]
 
 | Option | Short | Description | Default |
 |--------|-------|-------------|---------|
-| `--pattern` | `-P` | Filter by pattern name | All patterns |
-| `--extension` | `-E` | Filter by file extension | All extensions |
-| `--category` | `-k` | Filter by category (comment, docstring, error) | All categories |
-| `--search` | `-s` | Search for specific text | No filter |
+| `--pattern` | - | Filter by pattern name | All patterns |
+| `--extension` | - | Filter by file extension | All extensions |
+| `--category` | - | Filter by category (comment, docstring, error) | All categories |
+| `--search` | - | Search for specific text | No filter |
 | `--format` | `-F` | Output format (table, json, csv) | `table` |
 | `--output` | `-o` | Write results to file | Console output |
-| `--detailed` | `-d` | Show detailed match information | `true` |
-| `--show-stats` | `-S` | Show statistics summary | `true` |
+| `--detailed` | `-d` | Show detailed match information (`--detailed=false` to disable) | `true` |
+| `--all` | `-a` | Show all potential matches, including filtered-out ones (annotated with TRANSLATE yes/no) | `false` |
+| `--show-stats` | - | Show statistics summary (`--show-stats=false` to disable) | `true` |
 
 **Examples:**
 
@@ -286,7 +284,6 @@ translator clean [OPTIONS]
 | `--older-than` | - | Only clean files older than N days | All files |
 | `--dry-run` | - | Show what would be deleted without deleting | `false` |
 | `--backup-dir` | - | Custom backup directory path | From config |
-| `--cache-dir` | - | Custom cache directory path | From config |
 
 **Examples:**
 
@@ -306,8 +303,8 @@ translator clean --cache --older-than 7
 # Dry run to see what would be deleted
 translator clean --all --dry-run
 
-# Clean with custom directories
-translator clean --all --backup-dir ./backups --cache-dir ./cache
+# Clean backups in a custom directory
+translator clean --backup --backup-dir ./backups
 ```
 
 **Output:**
@@ -332,13 +329,14 @@ Clean operation completed
 
 ## Default Behavior
 
-When no command is specified, the tool defaults to translating the current directory:
+When no command is specified, the tool prints usage help instead of running anything:
 
 ```bash
 translator
 ```
 
-This is equivalent to:
+This is a safety measure so that an accidental invocation never modifies files.
+Start a translation explicitly with:
 
 ```bash
 translator translate .

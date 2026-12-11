@@ -1,15 +1,13 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used))]
 
-use clap::{Parser as ClapParser, Subcommand};
-use std::path::{Path, PathBuf};
-use tracing::info;
+use clap::{CommandFactory, Parser as ClapParser, Subcommand};
+use std::path::PathBuf;
 
 use codebase_translate::{
     commands::{cache, clean, detect, init, status, translate, validate, verify, Command},
     config::loader::ConfigLoader,
-    core::error::{Result, TranslateError},
+    core::error::Result,
     logger, set_quiet_mode,
-    workflow::TranslationWorkflow,
 };
 
 /// Codebase Translate - Automatic code comment translator
@@ -18,16 +16,16 @@ use codebase_translate::{
 #[command(about = "Automatic code comment and documentation translator")]
 #[command(version)]
 struct Cli {
-    /// Config file path
-    #[arg(short, long, global = true)]
-    config: Option<String>,
+    /// Project config file path (alias: --config)
+    #[arg(long, global = true, visible_alias = "config", value_name = "FILE")]
+    project_config: Option<String>,
 
     /// Global config file path
-    #[arg(long, global = true)]
+    #[arg(long, global = true, value_name = "FILE")]
     global_config: Option<String>,
 
     /// Log level
-    #[arg(long, global = true)]
+    #[arg(long, global = true, value_name = "LEVEL")]
     log_level: Option<String>,
 
     /// Suppress all non-error output to terminal
@@ -90,13 +88,13 @@ fn run() -> Result<()> {
 
     let mut loader = ConfigLoader::new();
 
-    if let Some(config_path) = &cli.config {
+    if let Some(config_path) = &cli.project_config {
         loader = loader.with_project_config(config_path);
     }
     if let Some(global_config_path) = &cli.global_config {
         loader = loader.with_global_config(global_config_path);
     }
-    if cli.config.is_none() {
+    if cli.project_config.is_none() {
         if let Some(root) = project_search_root(&cli) {
             loader = loader.with_project_search_root(root);
         }
@@ -115,58 +113,30 @@ fn run() -> Result<()> {
         global_config.logging.level = log_level.clone();
     }
 
+    // All commands share one logger initialization: commands operating on an
+    // explicit target path place their logs next to the target project,
+    // everything else uses the working directory.
+    logger::init(&global_config.logging, project_search_root(&cli).as_deref())?;
+
     match cli.command {
-        Some(Commands::Translate(args)) => {
-            let project_path = args.get_project_path();
-            logger::init(&global_config.logging, project_path.map(Path::new))?;
-            args.execute(&global_config, &project_config)?
-        }
-        Some(Commands::Init(args)) => {
-            logger::init(&global_config.logging, None)?;
-            args.execute(&global_config, &project_config)?
-        }
-        Some(Commands::Cache(args)) => {
-            logger::init(&global_config.logging, None)?;
-            args.execute(&global_config, &project_config)?
-        }
-        Some(Commands::Validate(args)) => {
-            logger::init(&global_config.logging, None)?;
-            args.execute(&global_config, &project_config)?
-        }
-        Some(Commands::Verify(args)) => {
-            let project_path = args.get_project_path();
-            logger::init(&global_config.logging, project_path.map(Path::new))?;
-            args.execute(&global_config, &project_config)?
-        }
-        Some(Commands::Clean(args)) => {
-            logger::init(&global_config.logging, None)?;
-            args.execute(&global_config, &project_config)?
-        }
-        Some(Commands::Detect(args)) => {
-            let project_path = args.get_project_path();
-            logger::init(&global_config.logging, project_path.map(Path::new))?;
-            args.execute(&global_config, &project_config)?
-        }
-        Some(Commands::Status(args)) => {
-            logger::init(&global_config.logging, None)?;
-            args.execute(&global_config, &project_config)?
-        }
+        Some(Commands::Translate(args)) => args.execute(&global_config, &project_config)?,
+        Some(Commands::Init(args)) => args.execute(&global_config, &project_config)?,
+        Some(Commands::Cache(args)) => args.execute(&global_config, &project_config)?,
+        Some(Commands::Validate(args)) => args.execute(&global_config, &project_config)?,
+        Some(Commands::Verify(args)) => args.execute(&global_config, &project_config)?,
+        Some(Commands::Clean(args)) => args.execute(&global_config, &project_config)?,
+        Some(Commands::Detect(args)) => args.execute(&global_config, &project_config)?,
+        Some(Commands::Status(args)) => args.execute(&global_config, &project_config)?,
         None => {
-            logger::init(&global_config.logging, None)?;
-            info!("No command specified, translating current directory");
-            info!(
-                target_lang = %project_config.translate.target_lang,
-                "Default translation target"
+            // Running without a subcommand used to implicitly translate the
+            // current directory, which was easy to trigger by accident and
+            // behaved differently from `translate` (no report, no reporter).
+            // Require an explicit subcommand instead and show usage.
+            eprintln!(
+                "No command specified. Run `translator translate <PATH>` to start a \
+                 translation, or `translator --help` for usage.\n"
             );
-            let workflow =
-                TranslationWorkflow::from_configs_with_path(global_config, project_config, ".");
-            let result = workflow.execute()?;
-            if !result.success {
-                return Err(TranslateError::Translation(format!(
-                    "{} file(s) failed during translation",
-                    result.stats.failed_files
-                )));
-            }
+            Cli::command().print_help()?;
         }
     }
 
