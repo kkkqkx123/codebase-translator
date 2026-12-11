@@ -75,6 +75,12 @@ impl TranslatorEntry {
 /// `${...}`/`{{...}}` internally, which composes safely with the markers
 /// produced here).
 struct FormatGuard {
+    entities: Vec<(usize, String)>,
+    markdown_code: Vec<(usize, String)>,
+    markdown_links: Vec<(usize, String)>,
+    ruby: Vec<(usize, String)>,
+    swift: Vec<(usize, String)>,
+    shell: Vec<(usize, String)>,
     printf: Vec<(usize, String)>,
     python: Vec<(usize, String)>,
     rust: Vec<(usize, String)>,
@@ -83,13 +89,30 @@ struct FormatGuard {
 
 impl FormatGuard {
     fn protect(text: &str) -> (String, Self) {
-        let (after_printf, printf) = FormatProtector::protect_printf_format(text);
+        // Markup and interpolation protectors run before the brace-based
+        // protectors so constructs such as `#{name}` and `\(name)` are kept
+        // as one unit.
+        let (after_entities, entities) = FormatProtector::protect_html_entities(text);
+        let (after_md_code, markdown_code) =
+            FormatProtector::protect_markdown_code(&after_entities);
+        let (after_md_links, markdown_links) =
+            FormatProtector::protect_markdown_links(&after_md_code);
+        let (after_ruby, ruby) = FormatProtector::protect_ruby_interpolation(&after_md_links);
+        let (after_swift, swift) = FormatProtector::protect_swift_interpolation(&after_ruby);
+        let (after_shell, shell) = FormatProtector::protect_shell_interpolation(&after_swift);
+        let (after_printf, printf) = FormatProtector::protect_printf_format(&after_shell);
         let (after_python, python) = FormatProtector::protect_python_format(&after_printf);
         let (after_rust, rust) = FormatProtector::protect_rust_format(&after_python);
         let (after_template, template) = FormatProtector::protect_template_format(&after_rust);
         (
             after_template,
             Self {
+                entities,
+                markdown_code,
+                markdown_links,
+                ruby,
+                swift,
+                shell,
                 printf,
                 python,
                 rust,
@@ -103,7 +126,13 @@ impl FormatGuard {
         let restored = FormatProtector::restore_template_format(text, &self.template);
         let restored = FormatProtector::restore_rust_format(&restored, &self.rust);
         let restored = FormatProtector::restore_python_format(&restored, &self.python);
-        FormatProtector::restore_printf_format(&restored, &self.printf)
+        let restored = FormatProtector::restore_printf_format(&restored, &self.printf);
+        let restored = FormatProtector::restore_shell_interpolation(&restored, &self.shell);
+        let restored = FormatProtector::restore_swift_interpolation(&restored, &self.swift);
+        let restored = FormatProtector::restore_ruby_interpolation(&restored, &self.ruby);
+        let restored = FormatProtector::restore_markdown_links(&restored, &self.markdown_links);
+        let restored = FormatProtector::restore_markdown_code(&restored, &self.markdown_code);
+        FormatProtector::restore_html_entities(&restored, &self.entities)
     }
 }
 
@@ -888,6 +917,24 @@ mod tests {
         let (protected, guard) = FormatGuard::protect(text);
 
         assert_eq!(protected, text);
+        assert_eq!(guard.restore(&protected), text);
+    }
+
+    #[test]
+    fn test_format_guard_markup_and_interpolation_roundtrip() {
+        let text = "实体 &nbsp; 代码 `x()` 链接 [链接](https://example.com/中文) \
+                    Ruby #{name} Swift \\(value) Shell $HOME PowerShell $env:PATH 子命令 $(date)";
+        let (protected, guard) = FormatGuard::protect(text);
+
+        assert!(!protected.contains("&nbsp;"));
+        assert!(!protected.contains("`x()`"));
+        assert!(!protected.contains("](https://example.com/中文)"));
+        assert!(!protected.contains("#{name}"));
+        assert!(!protected.contains("\\(value)"));
+        assert!(!protected.contains("$HOME"));
+        assert!(!protected.contains("$env:PATH"));
+        assert!(!protected.contains("$(date)"));
+
         assert_eq!(guard.restore(&protected), text);
     }
 }

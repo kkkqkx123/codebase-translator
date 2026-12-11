@@ -343,6 +343,104 @@ impl FormatProtector {
         }
         result
     }
+
+    /// Generic regex-based protection used by the markup/interpolation helpers.
+    fn protect_pattern(
+        text: &str,
+        pattern: &str,
+        marker_prefix: &str,
+    ) -> (String, Vec<(usize, String)>) {
+        let mut replacements = Vec::new();
+        let mut result = text.to_string();
+        let mut idx = 0;
+        let re = regex::Regex::new(pattern).expect("Invalid regex");
+
+        for cap in re.captures_iter(text) {
+            if let Some(m) = cap.get(0) {
+                let marker = format!("{}{}__", marker_prefix, idx);
+                replacements.push((idx, m.as_str().to_string()));
+                result = result.replacen(m.as_str(), &marker, 1);
+                idx += 1;
+            }
+        }
+
+        (result, replacements)
+    }
+
+    fn restore_pattern(
+        text: &str,
+        marker_prefix: &str,
+        replacements: &[(usize, String)],
+    ) -> String {
+        let mut result = text.to_string();
+        for (idx, original) in replacements.iter().rev() {
+            let marker = format!("{}{}__", marker_prefix, idx);
+            result = result.replace(&marker, original);
+        }
+        result
+    }
+
+    /// Protect HTML/XML entities such as `&nbsp;`, `&#123;`, `&#x1F;`.
+    pub fn protect_html_entities(text: &str) -> (String, Vec<(usize, String)>) {
+        Self::protect_pattern(
+            text,
+            r"&(?:[a-zA-Z][a-zA-Z0-9]{1,31}|#\d{1,7}|#[xX][0-9A-Fa-f]{1,6});",
+            "__ENT_",
+        )
+    }
+
+    pub fn restore_html_entities(text: &str, replacements: &[(usize, String)]) -> String {
+        Self::restore_pattern(text, "__ENT_", replacements)
+    }
+
+    /// Protect Markdown inline code spans (`` `code` ``).
+    pub fn protect_markdown_code(text: &str) -> (String, Vec<(usize, String)>) {
+        Self::protect_pattern(text, r"`[^`\n\r]{1,200}`", "__MDC_")
+    }
+
+    pub fn restore_markdown_code(text: &str, replacements: &[(usize, String)]) -> String {
+        Self::restore_pattern(text, "__MDC_", replacements)
+    }
+
+    /// Protect the destination part of Markdown links/images: `](url)`.
+    pub fn protect_markdown_links(text: &str) -> (String, Vec<(usize, String)>) {
+        Self::protect_pattern(text, r"\]\([^)\n\r]{0,300}\)", "__MDL_")
+    }
+
+    pub fn restore_markdown_links(text: &str, replacements: &[(usize, String)]) -> String {
+        Self::restore_pattern(text, "__MDL_", replacements)
+    }
+
+    /// Protect Ruby interpolation: `#{...}`.
+    pub fn protect_ruby_interpolation(text: &str) -> (String, Vec<(usize, String)>) {
+        Self::protect_pattern(text, r"#\{[^}\n\r]{0,200}\}", "__RUBY_")
+    }
+
+    pub fn restore_ruby_interpolation(text: &str, replacements: &[(usize, String)]) -> String {
+        Self::restore_pattern(text, "__RUBY_", replacements)
+    }
+
+    /// Protect Swift interpolation: `\(...)`.
+    pub fn protect_swift_interpolation(text: &str) -> (String, Vec<(usize, String)>) {
+        Self::protect_pattern(text, r"\\\([^)\n\r]{0,200}\)", "__SWIFT_")
+    }
+
+    pub fn restore_swift_interpolation(text: &str, replacements: &[(usize, String)]) -> String {
+        Self::restore_pattern(text, "__SWIFT_", replacements)
+    }
+
+    /// Protect shell/PowerShell variables and command substitution.
+    pub fn protect_shell_interpolation(text: &str) -> (String, Vec<(usize, String)>) {
+        Self::protect_pattern(
+            text,
+            r"\$(?:[A-Za-z_][A-Za-z0-9_]*(?::[A-Za-z_][A-Za-z0-9_]*)?|\([^)\n\r]{0,200}\))",
+            "__SHV_",
+        )
+    }
+
+    pub fn restore_shell_interpolation(text: &str, replacements: &[(usize, String)]) -> String {
+        Self::restore_pattern(text, "__SHV_", replacements)
+    }
 }
 
 #[cfg(test)]

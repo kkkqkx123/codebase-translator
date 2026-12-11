@@ -59,10 +59,12 @@ pub enum TextRegionType {
 - 输出与字符扫描器一致的 `TextRegion`，复用后续过滤/翻译/写回链路
 
 **分派规则**（`FormatExtractor::for_extension`）：
-- `md` / `markdown` → Markdown 正文（段落、标题、列表项），受 `extraction.markdown_text` 控制
-- `html` / `htm` / `xml` / `svg` → 标签间文本，受 `extraction.html_tag_text` 控制
-- `yaml` / `yml` / `toml` / `ini` / `conf` → 无引号配置值，受 `extraction.config_values` 控制
+- `md` / `markdown` → Markdown 正文；标题、引用、列表结构前缀保留在 `TextRegion.prefix`，受 `extraction.markdown_text` 控制
+- `html` / `htm` / `xml` / `svg` → 标签间文本，跳过 `script/style/pre/code/textarea`，受 `extraction.html_tag_text` 控制
+- `yaml` / `yml` / `toml` / `ini` / `conf` / `properties` / `.env` → 配置值；YAML 块标量按行提取，受 `extraction.config_values` 控制
 - `rst` / `adoc` / `asciidoc` / `srt` / `vtt` → reStructuredText/AsciiDoc/字幕正文，受 `extraction.doc_format_text` 控制
+- `json` / `jsonc` / `json5` → 字符串**值**（键跳过），受 `extraction.string_literals` 控制
+- Markdown/HTML 注释受 `extraction.comments` 控制
 
 **设计要点**：
 - 使用枚举 `FormatExtractor` 做静态分派，避免 `dyn`

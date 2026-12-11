@@ -201,6 +201,24 @@ mod tests {
     }
 
     #[test]
+    fn test_replace_in_raw_match_markdown_structural_prefix() {
+        assert_eq!(replace_in_raw_match("# 标题", "标题", "Title"), "# Title");
+        assert_eq!(
+            replace_in_raw_match("- 第一项", "第一项", "First item"),
+            "- First item"
+        );
+        assert_eq!(replace_in_raw_match("> 引用", "引用", "Quote"), "> Quote");
+    }
+
+    #[test]
+    fn test_replace_in_raw_match_preserves_yaml_block_indent() {
+        assert_eq!(
+            replace_in_raw_match("  第一行中文。", "第一行中文。", "First line."),
+            "  First line."
+        );
+    }
+
+    #[test]
     fn test_replace_in_raw_match_block_comment() {
         // Test block comment replacement where raw_match has more lines than extracted
         // raw_match:    [/**,  * 配置加载器,  * 支持多种配置文件格式,  */]

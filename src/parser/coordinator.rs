@@ -212,6 +212,10 @@ impl ParserCoordinator {
             html_tag_text: extraction_config.html_tag_text,
             config_values: extraction_config.config_values,
             doc_format_text: extraction_config.doc_format_text,
+            comments: extraction_config.comments,
+            // JSON values are string literals; reusing the existing switch
+            // keeps the default behaviour (no string translation) intact.
+            json_values: extraction_config.string_literals,
         };
 
         Ok(Self {
@@ -397,8 +401,13 @@ impl ParserCoordinator {
         // Format-aware extractors take precedence for document-style formats
         // (Markdown/HTML/XML/YAML/TOML) where the generic comment/string
         // delimiters miss the actual content.
-        if let Some(extractor) = FormatExtractor::for_extension(ext, &self.format_config) {
-            let regions = extractor.extract_regions(content);
+        if let Some(extractor) =
+            FormatExtractor::for_filename(&file.path.to_string_lossy(), &self.format_config)
+        {
+            let mut regions = extractor.extract_regions(content);
+            if !self.format_config.comments {
+                regions.retain(|region| !region.region_type.is_comment());
+            }
             let units = self.regions_to_units(&regions, content, &file.path.display().to_string());
             return Ok(units);
         }

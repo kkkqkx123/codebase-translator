@@ -26,7 +26,7 @@ impl KeyValueExtractor {
     pub fn extract_regions(content: &str) -> Vec<TextRegion> {
         let mut regions = Vec::new();
         let mut offset = 0usize;
-        let mut block_scalar: Option<BlockScalarState> = None;
+        let mut block_scalar_indent: Option<usize> = None;
 
         for line in content.split_inclusive('\n') {
             let line_start = offset;
@@ -35,27 +35,28 @@ impl KeyValueExtractor {
             let trimmed = line.trim();
             let indent = line.len() - line.trim_start().len();
 
-            // Currently aggregating a YAML block scalar body.
-            if let Some(state) = block_scalar.as_mut() {
+            // A YAML block scalar body is emitted line by line so the
+            // indentation stays in the region prefix instead of becoming
+            // part of the text sent to the translation provider.
+            if let Some(base_indent) = block_scalar_indent {
                 if trimmed.is_empty() {
-                    // Might be an interior blank line; tentatively extend.
-                    state.pending_end = Some(line_end);
                     continue;
                 }
-                if indent > state.indent {
-                    state.end = line_end;
-                    state.pending_end = None;
+                if indent > base_indent {
+                    let line_without_ending = line.trim_end_matches(['\n', '\r']);
+                    let content_end = line_start + line_without_ending.trim_end().len();
+                    let content_start = line_start + indent;
+                    if content_start < content_end {
+                        let prefix = line.get(..indent).unwrap_or_default().to_string();
+                        regions.push(
+                            TextRegion::new(TextRegionType::Text, line_start, content_end)
+                                .with_prefix(prefix)
+                                .with_content_range(content_start, content_end),
+                        );
+                    }
                     continue;
                 }
-                // Dedent closes the block.
-                if state.end > state.start {
-                    regions.push(TextRegion::new(
-                        TextRegionType::Text,
-                        state.start,
-                        state.end,
-                    ));
-                }
-                block_scalar = None;
+                block_scalar_indent = None;
             }
 
             if trimmed.is_empty() {
@@ -63,7 +64,7 @@ impl KeyValueExtractor {
             }
 
             let first_char = trimmed.chars().next().unwrap_or('#');
-            if first_char == '#' || first_char == ';' {
+            if first_char == '#' || first_char == ';' || first_char == '!' {
                 continue;
             }
 
@@ -80,13 +81,7 @@ impl KeyValueExtractor {
             };
 
             if is_block_scalar {
-                block_scalar = Some(BlockScalarState {
-                    indent,
-                    // The body starts on the next line.
-                    start: line_end,
-                    end: line_end,
-                    pending_end: None,
-                });
+                block_scalar_indent = Some(indent);
                 continue;
             }
 
@@ -117,30 +112,8 @@ impl KeyValueExtractor {
             regions.push(TextRegion::new(TextRegionType::Text, abs_start, abs_end));
         }
 
-        // A block scalar running to EOF.
-        if let Some(state) = block_scalar {
-            if state.end > state.start {
-                regions.push(TextRegion::new(
-                    TextRegionType::Text,
-                    state.start,
-                    state.end,
-                ));
-            }
-        }
-
         regions
     }
-}
-
-struct BlockScalarState {
-    /// Indentation of the key line that opened the block scalar.
-    indent: usize,
-    /// First byte of the block scalar body.
-    start: usize,
-    /// End of the last non-blank body line.
-    end: usize,
-    /// End of a trailing blank line (dropped when the block closes).
-    pending_end: Option<usize>,
 }
 
 /// Locates the value span within a trimmed line.
@@ -262,11 +235,20 @@ mod tests {
 
     #[test]
     fn test_comments_and_sections_skipped() {
-        let content = "# 注释\n; 另一种注释\n[section]\n---\nkey: 中文值\n";
+        let content = "# 注释\n; 另一种注释\n! properties 注释\n[section]\n---\nkey: 中文值\n";
         let regions = extract(content);
 
         assert_eq!(regions.len(), 1);
         assert_eq!(regions[0].1, "中文值");
+    }
+
+    #[test]
+    fn test_properties_style_value_extracted() {
+        let content = "greeting=你好，世界\n! comment\n";
+        let regions = extract(content);
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].1, "你好，世界");
     }
 
     #[test]
@@ -308,14 +290,16 @@ mod tests {
     }
 
     #[test]
-    fn test_yaml_block_scalar_aggregated() {
+    fn test_yaml_block_scalar_is_extracted_line_by_line() {
         let content = "description: |\n  第一行中文。\n  第二行中文。\nnext: 值\n";
         let regions = extract(content);
 
-        assert_eq!(regions.len(), 2);
-        assert!(regions[0].1.contains("第一行中文。"));
-        assert!(regions[0].1.contains("第二行中文。"));
-        assert_eq!(regions[1].1, "值");
+        assert_eq!(regions.len(), 3);
+        assert_eq!(regions[0].1, "第一行中文。");
+        assert_eq!(regions[1].1, "第二行中文。");
+        assert_eq!(regions[2].1, "值");
+        // The indentation is kept in the prefix, not sent to the provider.
+        assert_eq!(regions[0].2, "  第一行中文。");
     }
 
     #[test]
@@ -323,10 +307,10 @@ mod tests {
         let content = "text: |\n  段落一。\n\n  段落二。\nother: 别的\n";
         let regions = extract(content);
 
-        assert_eq!(regions.len(), 2);
-        assert!(regions[0].1.contains("段落一。"));
-        assert!(regions[0].1.contains("段落二。"));
-        assert_eq!(regions[1].1, "别的");
+        assert_eq!(regions.len(), 3);
+        assert_eq!(regions[0].1, "段落一。");
+        assert_eq!(regions[1].1, "段落二。");
+        assert_eq!(regions[2].1, "别的");
     }
 
     #[test]

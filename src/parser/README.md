@@ -31,10 +31,12 @@ src/parser/
 
 - `character_scanner.rs`：`TextScanner` 单遍 O(n) 扫描，按优先级识别
   文档注释、块注释、行注释、原始字符串、多行字符串、模板字符串（记录
-  `${...}` 占位符位置）、单/双引号字符串；`ScannerConfig` 控制区域类型开关与
-  长度上下限（**按字符数**统计）。
-- `language.rs`：`ScannerLanguageConfig` 为 23 种语言声明注释界定符、引号、
-  原始字符串前缀等语法元素，按文件扩展名选择。
+  `${...}` 占位符位置）、单/双引号字符串；支持 Rust 任意 `#` raw string、
+  C++/PostgreSQL raw string、Java/C# 文本块、SQL 双写引号与 Rust/Kotlin/Swift/
+  PostgreSQL 嵌套块注释；`ScannerConfig` 控制区域类型开关与长度上下限
+  （**按字符数**统计）。
+- `language.rs`：`ScannerLanguageConfig` 为 27 种语言/格式声明注释界定符、引号、
+  原始字符串前缀等语法元素，按文件扩展名选择；MySQL 与 PostgreSQL 使用独立配置。
 - `region.rs`：`TextRegion` 携带内容/全文字节偏移、前后缀与占位符区间，
   `extract_content`/`extract_full` 支撑后续精确替换。
 - `placeholder.rs`：`PlaceholderProtector`/`FormatProtector`，占位符与格式

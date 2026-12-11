@@ -121,3 +121,75 @@ fn markdown_body_extracted_by_upstream() {
         texts
     );
 }
+
+#[test]
+fn json_keys_are_not_translated() {
+    let content = r#"{"greeting": "你好世界", "code": "hello"}"#;
+    let units = coordinator_with(ExtractionConfig {
+        string_literals: true,
+        ..Default::default()
+    })
+    .parse_file(&test_file(content, "data.json"))
+    .expect("parse json");
+
+    let texts: Vec<String> = units.iter().map(|u| u.content.clone()).collect();
+    assert!(texts.iter().any(|t| t.contains("你好世界")));
+    assert!(!texts.iter().any(|t| t == "greeting" || t == "code"));
+}
+
+#[test]
+fn comments_disabled_skips_markdown_and_html_comments() {
+    let extraction = ExtractionConfig {
+        comments: false,
+        ..Default::default()
+    };
+    let coordinator = coordinator_with(extraction);
+
+    let markdown = "正文。\n\n<!-- 不应提取 -->\n";
+    let md_units = coordinator
+        .parse_file(&test_file(markdown, "readme.md"))
+        .expect("parse markdown");
+    assert!(
+        !md_units.iter().any(|u| u.content.contains("不应提取")),
+        "markdown comment leaked"
+    );
+
+    let html = "<p>正文</p><!-- 不应提取 -->";
+    let html_units = coordinator
+        .parse_file(&test_file(html, "page.html"))
+        .expect("parse html");
+    assert!(
+        !html_units.iter().any(|u| u.content.contains("不应提取")),
+        "html comment leaked"
+    );
+}
+
+#[test]
+fn properties_and_env_values_are_extracted() {
+    let coordinator = coordinator_with(ExtractionConfig::default());
+
+    let properties = "greeting=你好世界\n! 注释\n";
+    let prop_units = coordinator
+        .parse_file(&test_file(properties, "messages.properties"))
+        .expect("parse properties");
+    assert!(prop_units.iter().any(|u| u.content == "你好世界"));
+
+    let env = "GREETING=你好世界\n";
+    let env_units = coordinator
+        .parse_file(&test_file(env, "config/.env"))
+        .expect("parse env");
+    assert!(env_units.iter().any(|u| u.content == "你好世界"));
+}
+
+#[test]
+fn markdown_structural_prefix_is_not_part_of_content() {
+    let content = "# 标题\n\n- 第一项\n";
+    let units = coordinator_with(ExtractionConfig::default())
+        .parse_file(&test_file(content, "readme.md"))
+        .expect("parse markdown");
+
+    assert!(units.iter().any(|u| u.content == "标题"));
+    assert!(units.iter().any(|u| u.content == "第一项"));
+    assert!(!units.iter().any(|u| u.content.starts_with("# ")));
+    assert!(!units.iter().any(|u| u.content.starts_with("- ")));
+}

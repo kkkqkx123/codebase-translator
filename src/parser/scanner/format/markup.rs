@@ -87,7 +87,7 @@ impl MarkupExtractor {
 /// UTF-8 content cannot panic on a non-char-boundary slice.
 fn raw_tag_name(content: &str, open: usize) -> Option<&'static str> {
     let bytes = content.as_bytes();
-    for name in ["script", "style"] {
+    for name in ["script", "style", "pre", "code", "textarea"] {
         let prefix = format!("<{}", name);
         let p = prefix.as_bytes();
         if bytes.len() - open < p.len() {
@@ -198,6 +198,16 @@ mod tests {
     #[test]
     fn test_script_and_style_skipped() {
         let content = "<p>文本</p><script>var msg = '脚本内中文';</script><style>.a::before{content:'样式内中文'}</style><p>尾文本</p>";
+        let regions = extract(content);
+
+        assert_eq!(regions.len(), 2);
+        assert_eq!(regions[0].1, "文本");
+        assert_eq!(regions[1].1, "尾文本");
+    }
+
+    #[test]
+    fn test_pre_code_and_textarea_skipped() {
+        let content = "<p>文本</p><pre>代码中文</pre><code>内联中文</code><textarea>编辑中文</textarea><p>尾文本</p>";
         let regions = extract(content);
 
         assert_eq!(regions.len(), 2);

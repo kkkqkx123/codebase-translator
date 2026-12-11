@@ -116,10 +116,11 @@ impl TextScanner {
 
         while pos < bytes.len() {
             if let Some(region) = self.try_scan_region(bytes, pos, content) {
-                if self.should_extract(&region, content) {
-                    regions.push(region.clone());
+                let next_pos = region.full_end;
+                if let Some(accepted) = self.accept_or_fallback(region, content) {
+                    regions.push(accepted);
                 }
-                pos = region.full_end;
+                pos = next_pos;
                 continue;
             }
 
@@ -133,6 +134,22 @@ impl TextScanner {
     fn try_scan_region(&self, bytes: &[u8], pos: usize, _content: &str) -> Option<TextRegion> {
         if pos >= bytes.len() {
             return None;
+        }
+
+        // C++ raw strings use a delimiter between R" and the opening
+        // parenthesis (for example R"sql(...)sql"), which the generic raw
+        // string scanner cannot represent.
+        if self.language.name == "cpp" {
+            if let Some(region) = self.scan_cpp_raw_string(bytes, pos) {
+                return Some(region);
+            }
+        }
+
+        // PostgreSQL dollar-quoted strings: $$...$$ or $tag$...$tag$.
+        if self.language.name == "pgsql" {
+            if let Some(region) = self.scan_pgsql_dollar_string(bytes, pos) {
+                return Some(region);
+            }
         }
 
         // Try doc comments first (longest prefix)
@@ -165,7 +182,7 @@ impl TextScanner {
 
         // Try line comments
         for prefix in &self.language.line_comment_prefixes {
-            if bytes[pos..].starts_with(prefix.as_bytes()) {
+            if self.prefix_matches(bytes, pos, prefix) {
                 if self.is_doc_comment_or_block_start(bytes, pos, prefix) {
                     continue;
                 }
@@ -176,7 +193,9 @@ impl TextScanner {
         // Try raw strings
         for prefix in &self.language.raw_string_prefixes {
             if bytes[pos..].starts_with(prefix.as_bytes()) {
-                return self.scan_raw_string(bytes, pos, prefix);
+                if let Some(region) = self.scan_raw_string(bytes, pos, prefix) {
+                    return Some(region);
+                }
             }
         }
 
@@ -285,9 +304,17 @@ impl TextScanner {
     ) -> Option<TextRegion> {
         let start_len = start.len();
         let mut current = pos + start_len;
+        let mut depth = 1usize;
+        let nested = self.nested_block_comments();
 
         while current + end.len() <= bytes.len() {
             if bytes[current..].starts_with(end.as_bytes()) {
+                depth = depth.saturating_sub(1);
+                if depth > 0 {
+                    current += end.len();
+                    continue;
+                }
+
                 let content_start = pos + start_len;
                 let content_end = current;
 
@@ -310,6 +337,11 @@ impl TextScanner {
                         .with_content_range(content_start, content_end),
                 );
             }
+            if nested && bytes[current..].starts_with(b"/*") {
+                depth += 1;
+                current += 2;
+                continue;
+            }
             current += 1;
         }
 
@@ -321,9 +353,17 @@ impl TextScanner {
         let end_marker = "*/";
         let start_len = prefix.len();
         let mut current = pos + start_len;
+        let mut depth = 1usize;
+        let nested = self.nested_block_comments();
 
         while current + end_marker.len() <= bytes.len() {
             if bytes[current..].starts_with(end_marker.as_bytes()) {
+                depth = depth.saturating_sub(1);
+                if depth > 0 {
+                    current += end_marker.len();
+                    continue;
+                }
+
                 let content_start = pos + start_len;
                 let content_end = current;
 
@@ -345,6 +385,11 @@ impl TextScanner {
                         .with_suffix(end_marker)
                         .with_content_range(content_start, content_end),
                 );
+            }
+            if nested && bytes[current..].starts_with(b"/*") {
+                depth += 1;
+                current += 2;
+                continue;
             }
             current += 1;
         }
@@ -445,6 +490,14 @@ impl TextScanner {
                     return None;
                 }
                 c if c == quote_byte => {
+                    // SQL escapes a quote by doubling it: 'It''s'.
+                    if self.is_sql_family()
+                        && quote == '\''
+                        && bytes.get(end + 1) == Some(&quote_byte)
+                    {
+                        end += 2;
+                        continue;
+                    }
                     end += 1;
                     break;
                 }
@@ -468,36 +521,178 @@ impl TextScanner {
         )
     }
 
-    /// Scan a raw string
-    fn scan_raw_string(&self, bytes: &[u8], pos: usize, prefix: &str) -> Option<TextRegion> {
-        let prefix_len = prefix.len();
-        let mut end = pos + prefix_len;
-
-        // Determine the end delimiter based on prefix
-        let end_delim = if prefix.contains('#') {
-            let hash_count = prefix.chars().filter(|&c| c == '#').count();
-            "\"".to_string() + &"#".repeat(hash_count)
-        } else {
-            "\"".to_string()
-        };
-
-        // Find the content start (after opening quote)
-        if end < bytes.len() && bytes[end] == b'"' {
-            end += 1;
-        } else {
+    /// Scan a PostgreSQL dollar-quoted string: `$$...$$` or `$tag$...$tag$`.
+    fn scan_pgsql_dollar_string(&self, bytes: &[u8], pos: usize) -> Option<TextRegion> {
+        if bytes.get(pos) != Some(&b'$') {
             return None;
         }
 
-        let content_start = end;
+        let mut tag_end = pos + 1;
+        while tag_end < bytes.len()
+            && (bytes[tag_end].is_ascii_alphanumeric() || bytes[tag_end] == b'_')
+        {
+            tag_end += 1;
+        }
+        if bytes.get(tag_end) != Some(&b'$') {
+            return None;
+        }
 
-        // Find the end delimiter
-        while end + end_delim.len() <= bytes.len() {
-            if bytes[end..].starts_with(end_delim.as_bytes()) {
-                let content_end = end;
+        let delimiter = &bytes[pos..=tag_end];
+        let content_start = tag_end + 1;
+        let mut end = content_start;
+
+        while end + delimiter.len() <= bytes.len() {
+            if bytes[end..].starts_with(delimiter) {
+                let full_end = end + delimiter.len();
+                let prefix = String::from_utf8_lossy(&bytes[pos..content_start]).to_string();
+                let suffix = String::from_utf8_lossy(delimiter).to_string();
                 return Some(
-                    TextRegion::new(TextRegionType::RawString, pos, end + end_delim.len())
+                    TextRegion::new(TextRegionType::RawString, pos, full_end)
                         .with_prefix(prefix)
-                        .with_suffix(&end_delim)
+                        .with_suffix(suffix)
+                        .with_content_range(content_start, end),
+                );
+            }
+            end += 1;
+        }
+
+        None
+    }
+
+    /// Scan a C++ raw string: `R"delim(...)delim"`.
+    ///
+    /// C++ allows an optional encoding prefix (`u8R`, `LR`, `uR`, `UR`)
+    /// and a delimiter of up to 16 characters between `R"` and `(`.
+    fn scan_cpp_raw_string(&self, bytes: &[u8], pos: usize) -> Option<TextRegion> {
+        const PREFIXES: [&[u8]; 5] = [b"u8R\"", b"LR\"", b"uR\"", b"UR\"", b"R\""];
+
+        for prefix in PREFIXES {
+            if !bytes[pos..].starts_with(prefix) {
+                continue;
+            }
+
+            let mut delim_end = pos + prefix.len();
+            let delim_start = delim_end;
+            while delim_end < bytes.len()
+                && bytes[delim_end] != b'('
+                && delim_end - delim_start <= 16
+                && !bytes[delim_end].is_ascii_whitespace()
+                && bytes[delim_end] != b'\\'
+                && bytes[delim_end] != b')'
+            {
+                delim_end += 1;
+            }
+
+            if delim_end >= bytes.len() || bytes[delim_end] != b'(' {
+                return None;
+            }
+
+            let delim = &bytes[delim_start..delim_end];
+            let content_start = delim_end + 1;
+            let mut end = content_start;
+
+            while end + delim.len() + 2 <= bytes.len() {
+                if bytes[end] == b')'
+                    && &bytes[end + 1..end + 1 + delim.len()] == delim
+                    && bytes[end + 1 + delim.len()] == b'"'
+                {
+                    let full_end = end + delim.len() + 2;
+                    let prefix_str =
+                        String::from_utf8_lossy(&bytes[pos..content_start]).to_string();
+                    let suffix = String::from_utf8_lossy(&bytes[end..full_end]).to_string();
+                    return Some(
+                        TextRegion::new(TextRegionType::RawString, pos, full_end)
+                            .with_prefix(prefix_str)
+                            .with_suffix(suffix)
+                            .with_content_range(content_start, end),
+                    );
+                }
+                end += 1;
+            }
+
+            return None;
+        }
+
+        None
+    }
+
+    /// Scan a raw string.
+    ///
+    /// Supported shapes:
+    /// - Python: `r"..."`, `r"""..."""`, `rb"..."` and case variants.
+    /// - Rust: `r"..."`, `r#"..."#`, `r##"..."##`, `br#...#`, `cr#...#`.
+    /// - C#: `@"..."` with `""` as an escaped quote.
+    fn scan_raw_string(&self, bytes: &[u8], pos: usize, prefix: &str) -> Option<TextRegion> {
+        let prefix_bytes = prefix.as_bytes();
+        let mut after_prefix = pos + prefix_bytes.len();
+
+        let trailing_quotes = prefix_bytes
+            .iter()
+            .rev()
+            .take_while(|b| **b == b'"' || **b == b'\'')
+            .count();
+
+        let (quote, quote_count, hash_count, content_start) = if trailing_quotes > 0 {
+            let quote = *prefix_bytes.last()?;
+            let hash_count = prefix_bytes.iter().filter(|b| **b == b'#').count();
+            (quote, trailing_quotes, hash_count, pos + prefix_bytes.len())
+        } else {
+            // Python allows `r`/`R` followed by `b`/`B`.
+            if matches!(prefix_bytes.last(), Some(b'r') | Some(b'R'))
+                && matches!(bytes.get(after_prefix), Some(b'b') | Some(b'B'))
+            {
+                after_prefix += 1;
+            }
+
+            let mut hash_count = 0usize;
+            while bytes.get(after_prefix) == Some(&b'#') {
+                hash_count += 1;
+                after_prefix += 1;
+            }
+
+            let quote = match bytes.get(after_prefix) {
+                Some(b'"') => b'"',
+                Some(b'\'') => b'\'',
+                _ => return None,
+            };
+
+            let mut quote_count = 0usize;
+            while bytes.get(after_prefix + quote_count) == Some(&quote) {
+                quote_count += 1;
+            }
+            if quote_count == 0 {
+                return None;
+            }
+
+            (quote, quote_count, hash_count, after_prefix + quote_count)
+        };
+
+        let mut end_delim = Vec::with_capacity(quote_count + hash_count);
+        end_delim.extend(std::iter::repeat(quote).take(quote_count));
+        end_delim.extend(std::iter::repeat(b'#').take(hash_count));
+
+        let is_csharp_verbatim = matches!(prefix_bytes.first(), Some(b'@'))
+            && matches!(prefix_bytes.last(), Some(b'"') | Some(b'\''));
+
+        let mut end = content_start;
+        while end + end_delim.len() <= bytes.len() {
+            if bytes[end..].starts_with(&end_delim) {
+                // In C# verbatim strings a doubled quote is an escaped quote,
+                // not the end of the literal.
+                if is_csharp_verbatim && end_delim.len() == 1 && bytes.get(end + 1) == Some(&quote)
+                {
+                    end += 2;
+                    continue;
+                }
+
+                let content_end = end;
+                let full_end = end + end_delim.len();
+                let prefix_str = String::from_utf8_lossy(&bytes[pos..content_start]).to_string();
+                let suffix = String::from_utf8_lossy(&end_delim).to_string();
+                return Some(
+                    TextRegion::new(TextRegionType::RawString, pos, full_end)
+                        .with_prefix(prefix_str)
+                        .with_suffix(suffix)
                         .with_content_range(content_start, content_end),
                 );
             }
@@ -541,6 +736,72 @@ impl TextScanner {
         }
 
         None
+    }
+
+    /// Accept a region, or downgrade a doc-comment region when the
+    /// corresponding extraction switch is disabled.
+    ///
+    /// This keeps the scanner's priority order intact while making the
+    /// `doc_strings`, `comments` and `string_literals` switches independent:
+    /// a Python triple-quoted string can fall back to a normal string when
+    /// doc strings are disabled, and a `/**`/`///` comment can fall back to
+    /// a block/line comment when only doc strings are disabled.
+    fn accept_or_fallback(&self, mut region: TextRegion, content: &str) -> Option<TextRegion> {
+        if self.should_extract(&region, content) {
+            return Some(region);
+        }
+
+        if region.region_type != TextRegionType::DocComment {
+            return None;
+        }
+
+        let prefix = region.prefix.as_str();
+        if (prefix.starts_with("\"\"\"") || prefix.starts_with("'''"))
+            && self.config.extract_strings
+        {
+            region.region_type = TextRegionType::MultiLineString;
+            return self.should_extract(&region, content).then_some(region);
+        }
+
+        if self.config.extract_comments {
+            if prefix.starts_with("/*") {
+                region.region_type = TextRegionType::BlockComment;
+                return self.should_extract(&region, content).then_some(region);
+            }
+            if prefix.starts_with("//") {
+                region.region_type = TextRegionType::LineComment;
+                return self.should_extract(&region, content).then_some(region);
+            }
+        }
+
+        None
+    }
+
+    /// Prefix matching with a Batch-specific case-insensitive rule.
+    ///
+    /// Windows batch commands (`REM`) are case-insensitive, while all other
+    /// configured prefixes remain case-sensitive.
+    fn prefix_matches(&self, bytes: &[u8], pos: usize, prefix: &str) -> bool {
+        let p = prefix.as_bytes();
+        if pos + p.len() > bytes.len() {
+            return false;
+        }
+        let actual = &bytes[pos..pos + p.len()];
+        if self.language.name == "batch" {
+            actual.eq_ignore_ascii_case(p)
+        } else {
+            actual == p
+        }
+    }
+
+    /// Languages whose block comments may be nested.
+    fn nested_block_comments(&self) -> bool {
+        matches!(self.language.name, "rust" | "kotlin" | "swift" | "pgsql")
+    }
+
+    /// SQL-family languages use doubled single quotes as an escape.
+    fn is_sql_family(&self) -> bool {
+        matches!(self.language.name, "sql" | "mysql" | "pgsql")
     }
 
     /// Determine if a region should be extracted
@@ -764,5 +1025,198 @@ const msg = "Hello World";"#;
 
         let over_limit = "// 这是十一字符长度的注释哦"; // 12 chars
         assert_eq!(scanner.scan(over_limit).len(), 0);
+    }
+
+    fn scanner_with_strings(lang: &str) -> TextScanner {
+        let config = ScannerConfig::new()
+            .with_comments(true)
+            .with_doc_strings(true)
+            .with_strings(true);
+        TextScanner::from_extension(lang, config).expect("scanner")
+    }
+
+    #[test]
+    fn test_python_triple_quote_falls_back_to_string() {
+        let config = ScannerConfig::new()
+            .with_comments(true)
+            .with_doc_strings(false)
+            .with_strings(true);
+        let scanner = TextScanner::from_extension("py", config).expect("scanner");
+        let content = r#""""中文文档""""#;
+        let regions = scanner.scan(content);
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].region_type, TextRegionType::MultiLineString);
+        assert_eq!(
+            regions[0].extract_content(content).expect("content"),
+            "中文文档"
+        );
+    }
+
+    #[test]
+    fn test_python_raw_triple_quote_uses_three_quote_delimiter() {
+        let scanner = scanner_with_strings("py");
+        let content = r#"r"""中文内容""""#;
+        let regions = scanner.scan(content);
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].region_type, TextRegionType::RawString);
+        assert_eq!(
+            regions[0].extract_content(content).expect("content"),
+            "中文内容"
+        );
+    }
+
+    #[test]
+    fn test_rust_raw_string_with_two_hashes() {
+        let scanner = scanner_with_strings("rs");
+        let content = r###"r##"中文 "引号" 内容"##"###;
+        let regions = scanner.scan(content);
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].region_type, TextRegionType::RawString);
+        assert_eq!(
+            regions[0].extract_content(content).expect("content"),
+            "中文 \"引号\" 内容"
+        );
+    }
+
+    #[test]
+    fn test_rust_inner_doc_comment_is_doc_type() {
+        let scanner = scanner_with_strings("rs");
+        let content = "//! 中文模块文档\n";
+        let regions = scanner.scan(content);
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].region_type, TextRegionType::DocComment);
+        assert_eq!(
+            regions[0].extract_content(content).expect("content"),
+            "中文模块文档"
+        );
+    }
+
+    #[test]
+    fn test_csharp_verbatim_doubled_quote() {
+        let scanner = scanner_with_strings("cs");
+        let content = r#"@"a""b 中文""#;
+        let regions = scanner.scan(content);
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].region_type, TextRegionType::RawString);
+        assert_eq!(
+            regions[0].extract_content(content).expect("content"),
+            "a\"\"b 中文"
+        );
+    }
+
+    #[test]
+    fn test_sql_doubled_quote_escape() {
+        let scanner = scanner_with_strings("sql");
+        let content = r#"'It''s 中文'"#;
+        let regions = scanner.scan(content);
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(
+            regions[0].extract_content(content).expect("content"),
+            "It''s 中文"
+        );
+    }
+
+    #[test]
+    fn test_rust_nested_block_comment() {
+        let scanner = scanner_with_strings("rs");
+        let content = r#"/* 外层 /* 内层 */ 结束 */"#;
+        let regions = scanner.scan(content);
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].region_type, TextRegionType::BlockComment);
+        assert_eq!(
+            regions[0].extract_content(content).expect("content"),
+            "外层 /* 内层 */ 结束"
+        );
+    }
+
+    #[test]
+    fn test_cpp_raw_string_with_delimiter() {
+        let scanner = scanner_with_strings("cpp");
+        let content = r#"R"sql(中文内容)sql""#;
+        let regions = scanner.scan(content);
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].region_type, TextRegionType::RawString);
+        assert_eq!(
+            regions[0].extract_content(content).expect("content"),
+            "中文内容"
+        );
+    }
+
+    #[test]
+    fn test_java_text_block() {
+        let scanner = scanner_with_strings("java");
+        let content = r#""""中文文本块""""#;
+        let regions = scanner.scan(content);
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].region_type, TextRegionType::MultiLineString);
+        assert_eq!(
+            regions[0].extract_content(content).expect("content"),
+            "中文文本块"
+        );
+    }
+
+    #[test]
+    fn test_batch_rem_is_case_insensitive() {
+        let scanner = scanner_with_strings("bat");
+        let content = "rem 中文注释\n";
+        let regions = scanner.scan(content);
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].region_type, TextRegionType::LineComment);
+        assert_eq!(
+            regions[0].extract_content(content).expect("content"),
+            "中文注释"
+        );
+    }
+
+    #[test]
+    fn test_mysql_hash_comment() {
+        let scanner = scanner_with_strings("mysql");
+        let content = "# 中文注释\n";
+        let regions = scanner.scan(content);
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].region_type, TextRegionType::LineComment);
+        assert_eq!(
+            regions[0].extract_content(content).expect("content"),
+            "中文注释"
+        );
+    }
+
+    #[test]
+    fn test_pgsql_dollar_quoted_string() {
+        let scanner = scanner_with_strings("pgsql");
+        let content = "$tag$中文内容$tag$";
+        let regions = scanner.scan(content);
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].region_type, TextRegionType::RawString);
+        assert_eq!(
+            regions[0].extract_content(content).expect("content"),
+            "中文内容"
+        );
+    }
+
+    #[test]
+    fn test_pgsql_nested_block_comment() {
+        let scanner = scanner_with_strings("pgsql");
+        let content = r#"/* 外层 /* 内层 */ 结束 */"#;
+        let regions = scanner.scan(content);
+
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].region_type, TextRegionType::BlockComment);
+        assert_eq!(
+            regions[0].extract_content(content).expect("content"),
+            "外层 /* 内层 */ 结束"
+        );
     }
 }

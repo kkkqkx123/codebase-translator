@@ -374,14 +374,19 @@ TENCENT_SECRET_KEY=xxx
 | Kotlin / Swift | kt/kts/swift | ✓ | ✓ | ✓ | — |
 | Ruby / PHP / Lua / Scala | rb/rake/php/lua/scala | ✓ | 部分 | ✓ | — |
 | Shell / PowerShell / Batch | sh/bash/zsh/.../bat | ✓ | — | ✓ | — |
-| SQL | sql | ✓ | — | ✓ | — |
+| SQL / MySQL / PostgreSQL | sql/mysql/pgsql | ✓ | — | ✓ | — |
 | HTML/XML/SVG | html/htm/xml/svg | ✓ | — | — | ✓ 标签文本 |
 | Markdown | md/markdown | ✓ | — | — | ✓ 正文 |
 | YAML/TOML/INI | yaml/yml/toml/ini/conf | ✓ | — | ✓ | ✓ 无引号值 |
+| JSON/JSONC/JSON5 | json/jsonc/json5 | — | — | ✓（需 `string_literals`） | ✓ 仅值，键不翻译 |
+| Properties/.env | properties | ✓ | — | — | ✓ 无引号值 |
+| RST/AsciiDoc/字幕 | rst/adoc/asciidoc/srt/vtt | — | — | — | ✓ 正文 |
 
 说明：
 
-- Markdown 正文提取跳过围栏代码块与 front matter；HTML/XML 默认不提取属性值；YAML/TOML 跳过键名、注释行与数字/布尔标量（均可通过 `[extraction]` 开关控制）。
+- Markdown 正文提取会跳过围栏代码块、缩进代码块、`---`/`+++` front matter 与表格行；标题、列表、引用和任务列表的结构前缀会保留在原文中，只翻译正文。HTML/XML 默认不提取属性值，并跳过 `<script>`、`<style>`、`<pre>`、`<code>`、`<textarea>` 内容。
+- YAML/TOML 跳过键名、注释行与数字/布尔标量；YAML 块标量按行提取，缩进保留在原文中。JSON 值受 `string_literals` 控制，键不会被翻译。
+- 字符串字面量与错误消息默认不翻译（`extraction.string_literals = false`）；错误消息需开启字符串提取或配置 `[extraction.custom_patterns]`。
 - 长度过滤（`min_length`/`max_length`）的单位为**字符数**，对中文与英文语义一致。
 
 ### 翻译语言

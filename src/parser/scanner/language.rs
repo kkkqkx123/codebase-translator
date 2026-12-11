@@ -64,7 +64,11 @@ impl ScannerLanguageConfig {
             doc_comment_prefixes: vec!["\"\"\"", "'''"],
             string_quotes: vec!['"', '\''],
             template_quote: None,
-            raw_string_prefixes: vec!["r\"", "r'", "r\"\"\"", "r'''"],
+            // Prefixes are parsed by the scanner: the `r`/`R` prefix is
+            // followed by optional `b` and any number of opening quotes.
+            // Keeping only the short prefix lets `r"""..."""` and
+            // `rb"..."` share one code path.
+            raw_string_prefixes: vec!["r", "R", "rb", "br", "Rb", "bR"],
             multiline_delimiters: vec!["\"\"\"", "'''"],
             name: "python",
             extensions: vec!["py", "pyw", "pyi"],
@@ -75,10 +79,12 @@ impl ScannerLanguageConfig {
         Self {
             line_comment_prefixes: vec!["//"],
             block_comment_delimiters: vec![("/**", "*/"), ("/*", "*/")],
-            doc_comment_prefixes: vec!["///", "/**"],
+            doc_comment_prefixes: vec!["///", "//!", "/**", "/*!"],
             string_quotes: vec!['"'],
             template_quote: None,
-            raw_string_prefixes: vec!["r#", "r\""],
+            // The scanner parses the optional `#` run and the opening quote,
+            // so `r"..."`, `r#"..."#` and `r##"..."##` share one prefix.
+            raw_string_prefixes: vec!["r", "br", "cr"],
             multiline_delimiters: vec![],
             name: "rust",
             extensions: vec!["rs"],
@@ -107,7 +113,10 @@ impl ScannerLanguageConfig {
             string_quotes: vec!['"'],
             template_quote: None,
             raw_string_prefixes: vec![],
-            multiline_delimiters: vec![],
+            // Java 15+ text block. It must be matched before the regular
+            // double-quote scanner, otherwise the first three quotes are
+            // split into empty/regular strings.
+            multiline_delimiters: vec!["\"\"\""],
             name: "java",
             extensions: vec!["java"],
         }
@@ -130,6 +139,7 @@ impl ScannerLanguageConfig {
     pub fn cpp() -> Self {
         Self {
             doc_comment_prefixes: vec!["///", "/**"],
+            name: "cpp",
             extensions: vec!["cpp", "cc", "cxx", "hpp", "hh", "hxx"],
             ..Self::c()
         }
@@ -142,8 +152,12 @@ impl ScannerLanguageConfig {
             doc_comment_prefixes: vec!["///", "/**"],
             string_quotes: vec!['"', '\''],
             template_quote: None,
-            raw_string_prefixes: vec!["@\"", "@'"],
-            multiline_delimiters: vec![],
+            // C# verbatim strings are represented by `@"..."`; the scanner
+            // treats doubled `""` inside them as an escaped quote.
+            raw_string_prefixes: vec!["@\""],
+            // C# 11 raw string literal (three or more quotes). Three quotes
+            // covers the common case without changing non-raw strings.
+            multiline_delimiters: vec!["\"\"\""],
             name: "csharp",
             extensions: vec!["cs"],
         }
@@ -288,7 +302,27 @@ impl ScannerLanguageConfig {
             raw_string_prefixes: vec![],
             multiline_delimiters: vec![],
             name: "sql",
-            extensions: vec!["sql", "mysql", "pgsql"],
+            extensions: vec!["sql"],
+        }
+    }
+
+    /// MySQL-specific comments (`#` in addition to `--` and `/* */`).
+    pub fn mysql() -> Self {
+        Self {
+            line_comment_prefixes: vec!["--", "#"],
+            name: "mysql",
+            extensions: vec!["mysql"],
+            ..Self::sql()
+        }
+    }
+
+    /// PostgreSQL: block comments may be nested and dollar-quoted strings are
+    /// supported by the scanner.
+    pub fn pgsql() -> Self {
+        Self {
+            name: "pgsql",
+            extensions: vec!["pgsql"],
+            ..Self::sql()
         }
     }
 
@@ -384,6 +418,8 @@ impl ScannerLanguageConfig {
             Self::powershell(),
             Self::batch(),
             Self::sql(),
+            Self::mysql(),
+            Self::pgsql(),
             Self::html(),
             Self::markdown(),
             Self::json(),
@@ -471,7 +507,7 @@ mod tests {
         let config = ScannerLanguageConfig::rust();
         assert_eq!(config.name, "rust");
         assert!(config.doc_comment_prefixes.contains(&"///"));
-        assert!(config.raw_string_prefixes.contains(&"r#"));
+        assert!(config.raw_string_prefixes.contains(&"r"));
         assert!(config.supports("main.rs"));
     }
 

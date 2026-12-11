@@ -20,6 +20,7 @@
 //!   generic scanner behaviour)
 
 pub mod doc_format;
+pub mod json;
 pub mod keyvalue;
 pub mod markdown;
 pub mod markup;
@@ -40,6 +41,13 @@ pub struct FormatExtractionConfig {
     pub config_values: bool,
     /// Extract reStructuredText / AsciiDoc body and subtitle text.
     pub doc_format_text: bool,
+    /// Whether comment regions (Markdown/HTML `<!-- -->`) are extracted.
+    pub comments: bool,
+    /// Extract JSON/JSONC/JSON5 string **values** (keys are skipped).
+    ///
+    /// This is driven by `extraction.string_literals` so JSON keeps the
+    /// default behaviour of not translating string literals.
+    pub json_values: bool,
 }
 
 impl Default for FormatExtractionConfig {
@@ -49,6 +57,8 @@ impl Default for FormatExtractionConfig {
             html_tag_text: true,
             config_values: true,
             doc_format_text: true,
+            comments: true,
+            json_values: false,
         }
     }
 }
@@ -67,6 +77,8 @@ pub enum FormatExtractor {
     KeyValue,
     /// reStructuredText / AsciiDoc / subtitle extractor
     DocFormat(doc_format::DocFormatKind),
+    /// JSON/JSONC/JSON5 string-value extractor
+    Json,
 }
 
 impl FormatExtractor {
@@ -79,14 +91,35 @@ impl FormatExtractor {
         match ext.as_str() {
             "md" | "markdown" if config.markdown_text => Some(Self::Markdown),
             "html" | "htm" | "xml" | "svg" if config.html_tag_text => Some(Self::Markup),
-            "yaml" | "yml" | "toml" | "ini" | "conf" if config.config_values => {
+            "yaml" | "yml" | "toml" | "ini" | "conf" | "properties" if config.config_values => {
                 Some(Self::KeyValue)
             }
             "rst" | "adoc" | "asciidoc" | "srt" | "vtt" if config.doc_format_text => {
                 doc_format::DocFormatKind::from_extension(ext.as_str()).map(Self::DocFormat)
             }
+            "json" | "jsonc" | "json5" if config.json_values => Some(Self::Json),
             _ => None,
         }
+    }
+
+    /// Dispatch by file name so extension-less files such as `.env` can use
+    /// the key-value extractor.
+    pub fn for_filename(filename: &str, config: &FormatExtractionConfig) -> Option<Self> {
+        let name = filename
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(filename)
+            .to_ascii_lowercase();
+
+        if (name == ".env" || name.starts_with(".env.")) && config.config_values {
+            return Some(Self::KeyValue);
+        }
+
+        let ext = std::path::Path::new(filename)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("");
+        Self::for_extension(ext, config)
     }
 
     /// Extracts translation regions from `content`.
@@ -98,6 +131,7 @@ impl FormatExtractor {
             Self::DocFormat(kind) => {
                 doc_format::DocFormatExtractor::extract_regions(*kind, content)
             }
+            Self::Json => json::JsonExtractor::extract_regions(content),
         }
     }
 }
@@ -168,11 +202,31 @@ mod tests {
             html_tag_text: false,
             config_values: false,
             doc_format_text: false,
+            comments: false,
+            json_values: false,
         };
         assert_eq!(FormatExtractor::for_extension("md", &off), None);
         assert_eq!(FormatExtractor::for_extension("html", &off), None);
         assert_eq!(FormatExtractor::for_extension("yaml", &off), None);
         assert_eq!(FormatExtractor::for_extension("rst", &off), None);
+        assert_eq!(FormatExtractor::for_extension("json", &off), None);
+
+        let json = FormatExtractionConfig {
+            json_values: true,
+            ..FormatExtractionConfig::default()
+        };
+        assert_eq!(
+            FormatExtractor::for_extension("json", &json),
+            Some(FormatExtractor::Json)
+        );
+        assert_eq!(
+            FormatExtractor::for_filename("settings/.env", &FormatExtractionConfig::default()),
+            Some(FormatExtractor::KeyValue)
+        );
+        assert_eq!(
+            FormatExtractor::for_extension("properties", &FormatExtractionConfig::default()),
+            Some(FormatExtractor::KeyValue)
+        );
     }
 
     #[test]
