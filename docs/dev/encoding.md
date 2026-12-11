@@ -2,14 +2,14 @@
 
 ## 概述
 
-Encoding 模块提供文件编码检测和转换功能，支持多种字符编码的自动检测和 UTF-8 统一转换，确保整个翻译系统在统一的 UTF-8 环境下运行。
+Encoding 模块提供文件编码检测和转换功能，支持常见的多字节编码自动检测与 UTF-8 转换，确保翻译系统在统一的 UTF-8 文本环境下运行，并在写回时按配置恢复原始编码。
 
 ## 设计目的
 
-1. **统一编码**：将所有文件转换为 UTF-8 编码，避免编码问题
-2. **自动检测**：智能检测文件编码，减少用户配置
-3. **BOM 处理**：自动检测和移除字节顺序标记
-4. **高精度**：提供置信度评分，确保检测准确性
+1. **统一处理**：解析前尽可能把输入转换为 UTF-8 文本
+2. **自动检测**：通过 BOM 与字节模式启发式减少用户配置
+3. **BOM 处理**：识别并移除 UTF-8/UTF-16 BOM
+4. **可恢复写回**：写回时可按原始编码重新编码（由 writer 负责）
 
 ## 核心组件
 
@@ -21,44 +21,45 @@ Encoding 模块提供文件编码检测和转换功能，支持多种字符编�
 - 检测文件的字符编码
 - 提供置信度评分
 - 支持 BOM 检测
+- 支持多文件并行检测
 
-**关键功能**：
+**关键 API**：
 ```rust
 pub struct Detector {
     config: DetectorConfig,
 }
 
 impl Detector {
-    pub fn detect_file(&self, path: &Path) -> Result<EncodingResult> {
-        // 返回编码类型和置信度
-    }
+    pub fn new(config: DetectorConfig) -> Self;
+    pub fn default() -> Self;
+    pub fn with_encodings(encodings: Vec<String>) -> Self;
+    pub fn with_min_confidence(min_confidence: f64) -> Self;
 
-    pub fn detect_bytes(&self, data: &[u8]) -> Result<EncodingResult> {
-        // 检测字节序列的编码
-    }
+    pub fn detect_file(&self, path: &Path) -> Result<EncodingResult>;
+    pub fn detect_bytes(&self, data: &[u8]) -> Result<EncodingResult>;
+    pub fn detect_files_parallel(
+        &self,
+        paths: &[PathBuf],
+    ) -> Result<Vec<(PathBuf, EncodingResult)>>;
 }
 ```
 
 **检测流程**：
-1. **BOM 检测**：优先检查字节顺序标记
-2. **启发式检测**：使用 chardetng 库进行编码检测
-3. **置信度评估**：返回检测置信度（0.0-1.0）
-4. **候选编码排序**：按置信度排序返回多个候选
+1. **空数据**：直接返回 UTF-8，置信度 1.0
+2. **BOM 检测**：UTF-8 BOM (`EF BB BF`)、UTF-16LE (`FF FE`)、UTF-16BE (`FE FF`)
+3. **纯 ASCII**：返回 UTF-8，置信度 1.0
+4. **合法 UTF-8**：返回 UTF-8，置信度 0.90~0.95
+5. **启发式检测**：按配置的候选编码做字节对合法性/密度评分，取最高分
+6. **低置信度**：低于 `min_confidence` 时返回 `Error::LowConfidence`
 
-**支持编码**：
-- UTF-8 (with/without BOM)
+**支持的编码**：
+- UTF-8（含 BOM）
 - UTF-16LE / UTF-16BE
 - GBK / GB18030
 - Big5
 - Shift_JIS
-- EUC-JP
-- ISO-8859-1 / Latin-1
 
-**关键设计要点**：
-- 多候选编码支持
-- 置信度阈值过滤
-- 并行检测提高速度
-- 源信息追踪用于错误报告
+> 当前实现**不支持** EUC-JP、ISO-8859-1/Latin-1，也不返回候选编码列表。
 
 ### 2. Encoder
 
@@ -68,55 +69,54 @@ impl Detector {
 - 编码转换
 - BOM 移除
 - 严格模式验证
+- 从 UTF-8 编码回原始编码
 
-**关键功能**：
+**关键 API**：
 ```rust
 pub struct Encoder {
     config: EncoderConfig,
 }
 
 impl Encoder {
-    pub fn to_utf8(&self, data: &[u8], from_encoding: &str) -> Result<String> {
-        // 转换为 UTF-8
-    }
+    pub fn new(config: EncoderConfig) -> Self;
+    pub fn default() -> Self;
 
-    pub fn convert_file_to_utf8(&self, path: &Path, from_encoding: &str) -> Result<()> {
-        // 转换文件为 UTF-8
-    }
+    pub fn to_utf8(&self, data: &[u8], from_encoding: &str) -> Result<String>;
+    pub fn from_utf8(&self, text: &str, to_encoding: &str) -> Result<Vec<u8>>;
+    pub fn convert_file_to_utf8(&self, path: &Path, from_encoding: &str) -> Result<bool>;
 }
 ```
 
+`convert_file_to_utf8` 返回 `bool`，表示文件是否实际发生了改写（UTF-8 文件仅移除 BOM 时也可能改写）。
+
 **转换流程**：
-1. **编码解析**：解析源编码名称
-2. **BOM 移除**：移除字节顺序标记
-3. **编码转换**：使用 encoding_rs 库进行转换
-4. **严格验证**：严格模式下验证无效字符
-5. **规范化**：统一换行符为 LF
+1. 解析编码名（空字符串视为 UTF-8）
+2. UTF-8 路径：移除 BOM 后做 UTF-8 校验
+3. 其他编码：通过 `encoding_rs` 解码
+4. 严格模式：解码结果包含 `U+FFFD` 时返回 `Error::InvalidData`
+5. 写回时由 writer 调用 `from_utf8` 恢复原编码
 
 **关键设计要点**：
-- 使用 encoding_rs 库（Firefox 的编码实现）
-- 支持严格模式（检测无效字符时失败）
+- 使用 `encoding_rs`（Firefox 的编码实现）
+- 支持严格模式
 - 自动 BOM 处理
-- 换行符规范化
+- **不做换行符规范化**（换行符由 writer 的 `normalize_line_ending` 处理）
 
 ### 3. 配置
 
-**DetectorConfig**：
+**DetectorConfig**（`src/encoding/types.rs`）：
 ```rust
 pub struct DetectorConfig {
-    pub detect_encodings: Vec<String>,  // 要检测的编码列表
-    pub min_confidence: f64,            // 最小置信度阈值
-    pub enable_bom_detection: bool,     // 启用 BOM 检测
-    pub parallel_detection: bool,       // 并行检测
+    pub detect_encodings: Vec<String>,  // 候选编码列表，默认 UTF-8/GBK/Big5/Shift_JIS
+    pub min_confidence: f64,            // 最小置信度阈值，默认 0.7
 }
 ```
 
 **EncoderConfig**：
 ```rust
 pub struct EncoderConfig {
-    pub normalize_line_endings: bool,   // 规范化换行符
-    pub strict_mode: bool,              // 严格模式
-    pub preserve_bom: bool,             // 保留 BOM
+    pub remove_bom: bool,   // 默认 true
+    pub strict_mode: bool,  // 默认 false
 }
 ```
 
@@ -124,8 +124,12 @@ pub struct EncoderConfig {
 
 **位置**：`src/encoding/types.rs`
 
-**关键类型**：
 ```rust
+pub struct EncodingResult {
+    pub encoding: String,   // 编码名称（如 "UTF-8"、"GBK"）
+    pub confidence: f64,    // 置信度 0.0-1.0
+}
+
 pub enum EncodingType {
     UTF8,
     UTF16LE,
@@ -133,69 +137,52 @@ pub enum EncodingType {
     GBK,
     Big5,
     ShiftJIS,
-    EUCJP,
-    Latin1,
-}
-
-pub struct EncodingResult {
-    pub encoding: EncodingType,
-    pub confidence: f64,           // 置信度 0.0-1.0
-    pub bom_detected: bool,        // 是否检测到 BOM
-    pub candidates: Vec<EncodingType>,  // 候选编码列表
+    GB18030,
 }
 ```
 
+`EncodingType` 提供 `from_str`、`as_str`、`to_encoding_rs` 与 `Display`。
+`EncodingResult` 提供 `new` 与 `is_confident(threshold)`。
+
 ## 技术选型
 
-### 编码检测库
-- **chardetng**：高性能编码检测
-  - Rust 原生实现
-  - 基于 Mozilla 的通用编码检测器
-  - 支持多种编码
-  - 提供置信度评分
+### 编码检测
+- **内置启发式检测**（无第三方编码检测库）
+  - BOM 优先
+  - UTF-8 合法性校验
+  - GBK/GB18030、Big5、Shift_JIS 字节对模式评分
+  - 轻量、无系统依赖
 
-### 编码转换库
-- **encoding_rs**：高效的编码转换
-  - Firefox 使用的编码实现
-  - 零分配转换
-  - 支持 FFI 兼容性
+### 编码转换
+- **encoding_rs**：Firefox 使用的编码实现
   - 广泛的编码支持
+  - 高效的解码/编码
 
 ### 并行处理
-- **Rayon**：数据并行库
-  - 用于并行编码检测
-  - 简单的 API
-  - 自动工作窃取
+- **Rayon**：仅用于多文件并行检测（`detect_files_parallel`）
+  - 单文件内部**不**并行尝试多个编码
 
 ## 关键设计要点
 
 ### 1. 检测策略
 
 **优先级顺序**：
-1. **BOM 检测**（最高优先级）
+1. **BOM 检测**（最高优先级，置信度 1.0）
    - UTF-8 BOM: `EF BB BF`
    - UTF-16LE BOM: `FF FE`
    - UTF-16BE BOM: `FE FF`
-
-2. **启发式检测**
-   - 分析字节频率
-   - 检查编码特征模式
-   - 评估置信度
-
-3. **多候选返回**
-   - 返回多个候选编码
-   - 按置信度排序
-   - 允许用户选择
+2. **ASCII / UTF-8 校验**
+3. **启发式字节模式**
+4. **低置信度即错误**：调用方需要显式处理 `Error::LowConfidence`
 
 **示例**：
 ```rust
-let result = detector.detect_file("file.txt")?;
-println!("编码: {:?}, 置信度: {:.2}", result.encoding, result.confidence);
+let result = detector.detect_file(Path::new("file.txt"))?;
+println!("编码: {}, 置信度: {:.2}", result.encoding, result.confidence);
 ```
 
 ### 2. 转换保证
 
-**UTF-8 转换**：
 ```rust
 // GBK -> UTF-8
 encoder.to_utf8(&gbk_bytes, "GBK")?;
@@ -203,102 +190,89 @@ encoder.to_utf8(&gbk_bytes, "GBK")?;
 // 自动 BOM 移除
 encoder.to_utf8(&utf8_with_bom, "UTF-8")?;
 
-// 严格模式验证
+// UTF-8 -> 原始编码
+let bytes = encoder.from_utf8("你好", "GBK")?;
+
+// 严格模式
 let strict_encoder = Encoder::new(EncoderConfig {
+    remove_bom: true,
     strict_mode: true,
-    ..
 });
 ```
 
-**错误处理**：
+**错误类型**（`src/encoding/error.rs`）：
 ```rust
 pub enum Error {
+    Io(std::io::Error),
+    DetectionFailed(String),
+    LowConfidence { encoding: String, confidence: f64, threshold: f64 },
+    ConversionFailed { from_encoding: String, to_encoding: String, message: String },
     UnsupportedEncoding(String),
-    InvalidData(String),
+    InvalidBOM(String),
+    InvalidUtf8(std::string::FromUtf8Error),
     FileNotFound(String),
-    ConversionFailed(String),
+    InvalidData(String),
 }
 ```
 
 ### 3. 性能优化
 
-**并行检测**：
-```rust
-impl Detector {
-    pub fn detect_bytes(&self, data: &[u8]) -> Result<EncodingResult> {
-        // 并行检测多个编码
-        let results: Vec<_> = self.config.detect_encodings
-            .par_iter()
-            .map(|enc| self.try_encoding(data, enc))
-            .collect();
-
-        // 选择置信度最高的
-        self.select_best_result(results)
-    }
-}
-```
-
-**缓存优化**：
-- 检测结果缓存
-- 编码器实例复用
+- 多文件检测使用 Rayon 并行
+- 单文件检测为 O(n) 字节扫描
+- 转换依赖 `encoding_rs` 的高效实现
 
 ### 4. BOM 处理
 
 **检测 BOM**：
 ```rust
-fn detect_bom(data: &[u8]) -> Option<EncodingType> {
-    match &data[0..3] {
-        [0xEF, 0xBB, 0xBF] => Some(EncodingType::UTF8),
-        [0xFF, 0xFE, ..] => Some(EncodingType::UTF16LE),
-        [0xFE, 0xFF, ..] => Some(EncodingType::UTF16BE),
-        _ => None,
+fn detect_bom(data: &[u8]) -> Option<String> {
+    if data.len() >= 3 && data[0..3] == [0xEF, 0xBB, 0xBF] {
+        return Some("UTF-8".to_string());
     }
+    if data.len() >= 2 && data[0..2] == [0xFF, 0xFE] {
+        return Some("UTF-16LE".to_string());
+    }
+    if data.len() >= 2 && data[0..2] == [0xFE, 0xFF] {
+        return Some("UTF-16BE".to_string());
+    }
+    None
 }
 ```
 
 **移除 BOM**：
 ```rust
-fn remove_bom(data: &[u8]) -> &[u8] {
+fn remove_bom(data: &[u8]) -> Vec<u8> {
     if data.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        &data[3..]
+        data[3..].to_vec()
     } else if data.starts_with(&[0xFF, 0xFE]) || data.starts_with(&[0xFE, 0xFF]) {
-        &data[2..]
+        data[2..].to_vec()
     } else {
-        data
+        data.to_vec()
     }
 }
 ```
 
-### 5. 换行符规范化
+### 5. 换行符处理（不在本模块）
 
-```rust
-fn normalize_line_endings(content: &str) -> String {
-    content.replace("\r\n", "\n").replace('\r', "\n")
-}
-```
-
-**规范化策略**：
-- CRLF (\r\n) -> LF (\n)
-- CR (\r) -> LF (\n)
-- LF (\n) 保持不变
+编码模块只负责字符集转换。换行符规范化/恢复由 `src/writer/file.rs` 的
+`detect_line_ending` 与 `normalize_line_ending` 完成，避免编码层改变文件结构。
 
 ## 使用示例
 
 ### 基本使用
 
 ```rust
+use std::path::Path;
 use codebase_translate::encoding::{Detector, Encoder};
 
-// 检测文件编码
 let detector = Detector::default();
 let result = detector.detect_file(Path::new("test.txt"))?;
 
-println!("编码: {:?}", result.encoding);
+println!("编码: {}", result.encoding);
 println!("置信度: {:.2}", result.confidence);
 
-// 转换为 UTF-8
 let encoder = Encoder::default();
-encoder.convert_file_to_utf8(Path::new("test.txt"), &result.encoding.to_string())?;
+encoder.convert_file_to_utf8(Path::new("test.txt"), &result.encoding)?;
 ```
 
 ### 高级使用
@@ -306,35 +280,26 @@ encoder.convert_file_to_utf8(Path::new("test.txt"), &result.encoding.to_string()
 ```rust
 use codebase_translate::encoding::{Detector, Encoder, DetectorConfig, EncoderConfig};
 
-// 自定义检测配置
-let detector_config = DetectorConfig {
+let detector = Detector::new(DetectorConfig {
     detect_encodings: vec!["UTF-8".to_string(), "GBK".to_string()],
     min_confidence: 0.7,
-    enable_bom_detection: true,
-    parallel_detection: true,
-};
+});
 
-let detector = Detector::new(detector_config);
-
-// 严格模式转换
-let encoder_config = EncoderConfig {
-    normalize_line_endings: true,
+let encoder = Encoder::new(EncoderConfig {
+    remove_bom: true,
     strict_mode: true,
-    preserve_bom: false,
-};
-
-let encoder = Encoder::new(encoder_config);
+});
 ```
 
 ### 批量处理
 
 ```rust
 let detector = Detector::default();
-let encoder = Encoder::default();
+let results = detector.detect_files_parallel(&file_paths)?;
 
-for file_path in file_paths {
-    let result = detector.detect_file(&file_path)?;
-    encoder.convert_file_to_utf8(&file_path, &result.encoding.to_string())?;
+let encoder = Encoder::default();
+for (path, result) in results {
+    encoder.convert_file_to_utf8(&path, &result.encoding)?;
 }
 ```
 
@@ -342,35 +307,23 @@ for file_path in file_paths {
 
 1. **检测速度**：
    - BOM 检测：O(1)
-   - 启发式检测：O(n)
-   - 并行检测：O(n/p) 其中 p 为并行度
-
+   - ASCII/UTF-8 校验：O(n)
+   - 启发式检测：O(n × 候选编码数)
 2. **转换速度**：
-   - encoding_rs：零分配，极快
-   - 内存映射大文件：避免完全加载
-
+   - `encoding_rs` 高效解码/编码
 3. **内存使用**：
-   - 小文件：完全加载到内存
-   - 大文件：流式处理（待实现）
+   - 整文件读入内存；超大文件由工作流的 `limits.max_file_size` 提前跳过
 
 ## 扩展性
 
 1. **新的编码支持**：
-   - 添加新的编码类型到 EncodingType
-   - 实现对应的检测逻辑
-   - 注册到编码器
-
+   - 在 `EncodingType` 增加变体
+   - 实现对应检测与 `to_encoding_rs` 映射
 2. **高级检测**：
-   - 机器学习检测
-   - 基于文件扩展名的启发式
+   - 基于文件扩展名的先验
    - 用户自定义检测规则
-
 3. **增强验证**：
-   - 语法验证（如 XML 声明）
-   - 内容验证（如中文字符验证）
    - 混合编码检测
-
+   - 语法/声明校验
 4. **缓存机制**：
    - 检测结果缓存
-   - 编码信息持久化
-   - 增量检测

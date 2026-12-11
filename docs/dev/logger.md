@@ -2,60 +2,60 @@
 
 ## 概述
 
-Logger 模块提供结构化日志功能，基于 tracing 框架实现，支持多种输出目标、格式和日志级别，为翻译系统提供完整的可观测性支持。
+Logger 模块提供结构化日志功能，基于 tracing 框架实现，支持多种输出目标、格式和日志级别，为翻译系统提供可观测性支持。
 
 ## 设计目的
 
-1. **结构化日志**：提供结构化的日志输出，便于解析和分析
-2. **灵活配置**：支持多种输出目标（stdout、stderr、文件）和格式
-3. **性能优化**：使用异步日志确保不影响主流程性能
+1. **结构化日志**：提供结构化字段输出，便于解析和分析
+2. **灵活配置**：支持 stdout、stderr、文件三种输出目标和 pretty/compact/json 格式
+3. **性能优化**：文件输出使用非阻塞追加器，避免阻塞主流程
 4. **可观测性**：提供详细的执行过程和错误信息
 
 ## 核心组件
 
 ### 1. 日志初始化
 
-**位置**：`src/logger/mod.rs`
+**位置**：`src/logger.rs`
 
 **职责**：
 - 初始化全局日志系统
 - 配置日志级别和格式
 - 设置输出目标和过滤器
 
-**关键功能**：
+**关键 API**：
 ```rust
-pub fn init(config: &LoggingConfig, project_dir: Option<&Path>) -> Result<()> {
-    // 初始化日志系统
-    // 只能调用一次
-}
+pub fn init(config: &LoggingConfig, project_dir: Option<&Path>) -> Result<()>;
 ```
 
 **初始化流程**：
-1. 验证配置有效性
+1. 验证配置（级别、格式、输出目标）
 2. 解析日志级别
-3. 创建环境过滤器
+3. 创建 `EnvFilter`
 4. 选择输出目标（stdout/stderr/file）
 5. 选择日志格式（pretty/compact/json）
-6. 注册全局订阅者
+6. 注册全局订阅者；若已初始化则视为成功
 
 ### 2. 日志配置
 
-**LoggingConfig**：
+**LoggingConfig**（定义在 `src/config/global.rs`）：
 ```rust
 pub struct LoggingConfig {
-    pub level: String,      // 日志级别: trace/debug/info/warn/error
-    pub output: String,     // 输出目标: stdout/stderr/file
-    pub format: String,     // 格式: pretty/compact/json
-    pub file: Option<String>, // 文件路径（output=file时必填）
-    pub span_events: bool,  // 是否记录 span 事件
+    pub level: String,          // trace/debug/info/warn/error
+    pub output: String,         // stdout/stderr/file
+    pub format: String,         // pretty/compact/json
+    pub file: Option<String>,   // 可选，默认 .translator/translator.log
+    pub span_events: bool,      // 仅文件输出生效
 }
 ```
 
+项目配置可用 `LoggingConfigPatch` 覆盖全局日志配置，补丁字段均为 `Option`，
+因此可以显式把某字段改回默认值。
+
 ### 3. 配置解析
 
-**位置**：`src/logger/config.rs`
+**位置**：`src/logger.rs` 内嵌的 `mod config`
 
-**关键功能**：
+**关键函数**：
 ```rust
 pub fn parse_level(level: &str) -> Level {
     match level.to_lowercase().as_str() {
@@ -64,38 +64,29 @@ pub fn parse_level(level: &str) -> Level {
         "info" => Level::INFO,
         "warn" => Level::WARN,
         "error" => Level::ERROR,
-        _ => Level::INFO,  // 默认 INFO
+        _ => Level::INFO,
     }
 }
 
 pub fn validate_config(config: &LoggingConfig) -> Result<()> {
-    // 验证配置有效性
-    if config.output == "file" && config.file.is_none() {
-        return Err("File path required for file output");
-    }
-    Ok(())
+    // 校验 format ∈ {pretty, compact, json}
+    // 校验 output ∈ {stdout, stderr, file}
+    // output=file 但未指定 file 时使用默认路径，而不是报错
 }
 ```
+
+**默认日志路径**：`.translator/translator.log`（常量 `DEFAULT_LOG_FILE`）。
 
 ### 4. 日志格式
 
 **支持的格式**：
 
-1. **Pretty**（默认）：
-   ```
-   INFO  codebase_translate::scanner: Scanning directory
-   │     └─ path=/workspace/src
-   ```
+1. **Pretty**（默认）
+2. **Compact**
+3. **JSON**
 
-2. **Compact**：
-   ```
-   INFO codebase_translate::scanner: Scanning directory path=/workspace/src
-   ```
-
-3. **JSON**：
-   ```json
-   {"level":"INFO","target":"codebase_translate::scanner","message":"Scanning directory","path":"/workspace/src"}
-   ```
+stdout/stderr 输出默认关闭 target 字段（`with_target(false)`）；文件输出保留
+target（`with_target(true)`），便于排查模块来源。
 
 ### 5. 全局守卫
 
@@ -104,120 +95,50 @@ pub static LOG_GUARD: OnceLock<Box<dyn Any + Send + Sync>> = OnceLock::new();
 ```
 
 **目的**：
-- 保持日志追加器存活
-- 防止日志过早关闭
-- 支持测试场景
+- 保持 `tracing_appender::non_blocking` 的 guard 存活
+- 防止日志写入线程过早关闭
+- 仅文件输出需要设置；已设置时忽略重复设置
 
 ## 技术选型
 
 ### 日志框架
-- **tracing**：结构化日志和诊断工具
-  - 现代、类型安全的日志 API
-  - 异步追踪和跨线程上下文
-  - 强大的过滤和采样
-  - 与 tokio 深度集成
-
-- **tracing-subscriber**：订阅者实现
-  - 提供多种格式化器
-  - 支持多种输出目标
-  - 环境变量过滤器
-
-- **tracing-appender**：文件日志追加器
-  - 非阻塞文件写入
-  - 支持滚动日志（可选）
-  - 线程安全
+- **tracing**：结构化日志和诊断 API
+- **tracing-subscriber**：格式化器、过滤器、registry
+- **tracing-appender**：文件非阻塞追加器
+- **EnvFilter**：按模块设置日志级别
 
 ## 关键设计要点
 
 ### 1. 输出目标
 
-**Stdout**：
-```rust
-fn init_stdout_logger(filter: EnvFilter, format: &str) -> Result<()> {
-    let fmt_layer = match format {
-        "json" => Box::new(tracing_subscriber::fmt::layer().json()),
-        "compact" => Box::new(tracing_subscriber::fmt::layer().compact()),
-        _ => Box::new(tracing_subscriber::fmt::layer().pretty()),
-    };
-
-    tracing_subscriber::registry()
-        .with(filter)
-        .with(fmt_layer)
-        .try_init()?;
-    Ok(())
-}
-```
-
-**Stderr**：
-```rust
-fn init_stderr_logger(filter: EnvFilter, format: &str) -> Result<()> {
-    let fmt_layer = match format {
-        "json" => Box::new(tracing_subscriber::fmt::layer().json()
-            .with_writer(std::io::stderr)),
-        "compact" => Box::new(tracing_subscriber::fmt::layer().compact()
-            .with_writer(std::io::stderr)),
-        _ => Box::new(tracing_subscriber::fmt::layer().pretty()
-            .with_writer(std::io::stderr)),
-    };
-
-    tracing_subscriber::registry()
-        .with(filter)
-        .with(fmt_layer)
-        .try_init()?;
-    Ok(())
-}
-```
+**Stdout / Stderr**：
+- 使用 `tracing_subscriber::fmt::layer()` + `with_writer`
+- 不使用 appender，写入是同步的
+- span 事件固定为 `FmtSpan::NONE`
 
 **File**：
 ```rust
-fn init_file_logger(
-    config: &LoggingConfig,
-    filter: EnvFilter,
-    format: &str,
-    project_dir: Option<&Path>,
-) -> Result<()> {
-    // 解析文件路径
-    let file_path_str = get_log_file_path(config, project_dir);
-    let file_path = Path::new(&file_path_str);
+let file_path_str = get_log_file_path(config, project_dir);
+let file_path = Path::new(&file_path_str);
 
-    // 创建日志目录
-    if let Some(parent) = file_path.parent() {
+if let Some(parent) = file_path.parent() {
+    if !parent.exists() {
         std::fs::create_dir_all(parent)?;
     }
-
-    // 打开日志文件
-    let log_file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&file_path_str)?;
-
-    // 非阻塞写入
-    let (non_blocking, guard) = tracing_appender::non_blocking(log_file);
-    let _ = LOG_GUARD.set(Box::new(guard));
-
-    // 创建格式化层
-    let fmt_layer = match format {
-        "json" => Box::new(tracing_subscriber::fmt::layer()
-            .json()
-            .with_writer(non_blocking)
-            .with_ansi(false)),
-        "compact" => Box::new(tracing_subscriber::fmt::layer()
-            .compact()
-            .with_writer(non_blocking)
-            .with_ansi(false)),
-        _ => Box::new(tracing_subscriber::fmt::layer()
-            .with_writer(non_blocking)
-            .with_ansi(false)),
-    };
-
-    // 注册订阅者
-    tracing_subscriber::registry()
-        .with(filter)
-        .with(fmt_layer)
-        .try_init()?;
-    Ok(())
 }
+
+let log_file = std::fs::OpenOptions::new()
+    .create(true)
+    .append(true)
+    .open(&file_path_str)?;
+
+let (non_blocking, guard) = tracing_appender::non_blocking(log_file);
+let _ = LOG_GUARD.set(Box::new(guard));
 ```
+
+- 使用简单的追加文件，不使用滚动文件（规避 Windows 文件锁问题）
+- `span_events = true` 时使用 `FmtSpan::CLOSE`，否则 `FmtSpan::NONE`
+- 文件输出禁用 ANSI
 
 ### 2. 环境过滤器
 
@@ -227,10 +148,9 @@ let filter = EnvFilter::new(format!("codebase_translate={}", level))
 ```
 
 **设计要点**：
-- 主模块：`codebase_translate`
-- 翻译模块：`translator`
-- 支持不同模块不同级别
-- 支持运行时调整
+- 主 crate 名：`codebase_translate`
+- 二进制名：`translator`
+- 两者使用同一级别
 
 ### 3. Span 事件
 
@@ -242,41 +162,25 @@ let span_events = if config.span_events {
 };
 ```
 
-**Span 事件示例**：
-```
-INFO  codebase_translate::workflow: Starting translation workflow
-│     └─ path=/workspace
-INFO  codebase_translate::workflow: Workflow completed in 2.3s
-```
+**注意**：`span_events` 目前只对文件输出生效；stdout/stderr 固定关闭。
 
 ### 4. 路径解析
 
 ```rust
 pub fn get_log_file_path(config: &LoggingConfig, project_dir: Option<&Path>) -> String {
-    match &config.file {
-        Some(path) => {
-            // 如果是相对路径，相对于项目目录
-            if Path::new(path).is_relative() {
-                if let Some(dir) = project_dir {
-                    dir.join(path).to_string_lossy().to_string()
-                } else {
-                    path.clone()
-                }
-            } else {
-                path.clone()
-            }
-        }
-        None => {
-            // 默认路径
-            if let Some(dir) = project_dir {
-                dir.join(".translate.log").to_string_lossy().to_string()
-            } else {
-                ".translate.log".to_string()
-            }
-        }
-    }
+    let file_path = config
+        .file
+        .clone()
+        .unwrap_or_else(|| DEFAULT_LOG_FILE.to_string());
+    resolve_log_path(&file_path, project_dir)
 }
 ```
+
+**规则**：
+- 绝对路径保持原样
+- 相对路径在提供 `project_dir` 时拼接为 `project_dir/相对路径`
+- 未提供 `project_dir` 时保持相对路径
+- `file` 未配置时默认 `.translator/translator.log`
 
 ### 5. 初始化幂等性
 
@@ -287,17 +191,13 @@ match tracing_subscriber::registry()
     .try_init()
 {
     Ok(_) => Ok(()),
-    Err(_) => {
-        // 日志已初始化，视为成功（便于测试）
-        Ok(())
-    }
+    Err(_) => Ok(()), // 已初始化，视为成功，便于测试
 }
 ```
 
 **设计要点**：
 - 允许重复调用
-- 测试友好
-- 避免重复初始化错误
+- 测试友好（测试应使用 `--test-threads=1` 避免并发初始化）
 
 ## 使用示例
 
@@ -315,6 +215,7 @@ span_events = true
 ### 初始化
 
 ```rust
+use std::path::Path;
 use codebase_translate::logger::init;
 use codebase_translate::config::global::LoggingConfig;
 
@@ -358,25 +259,15 @@ error!(
 
 ## 性能考量
 
-1. **非阻塞写入**：
-   - 使用 `tracing_appender::non_blocking`
-   - 避免阻塞主线程
-   - 提高吞吐量
-
-2. **异步日志**：
-   - 与 tokio 深度集成
-   - 支持异步上下文
-   - 线程安全
-
-3. **日志级别过滤**：
-   - 编译时优化
-   - 运行时过滤
-   - 减少不必要的日志
-
-4. **缓冲优化**：
-   - 批量写入
-   - 减少系统调用
-   - 提高 I/O 性能
+1. **非阻塞文件写入**：
+   - 仅文件输出使用 `tracing_appender::non_blocking`
+   - 避免阻塞调用线程
+2. **级别过滤**：
+   - `EnvFilter` 在产生事件时过滤，减少不必要的格式化
+3. **stdout/stderr**：
+   - 同步写入，适合 CLI 交互场景
+4. **缓冲**：
+   - 由 tracing-subscriber 与 appender 内部处理批量写入
 
 ## 测试支持
 
@@ -394,7 +285,13 @@ mod tests {
 
     #[test]
     fn test_validate_config_stdout() {
-        let config = create_test_config("info", "stdout", "pretty", None);
+        let config = LoggingConfig {
+            level: "info".to_string(),
+            output: "stdout".to_string(),
+            format: "pretty".to_string(),
+            file: None,
+            span_events: false,
+        };
         assert!(validate_config(&config).is_ok());
     }
 }
@@ -402,27 +299,11 @@ mod tests {
 
 **测试要点**：
 - 使用 `--test-threads=1` 避免并发初始化
-- 验证配置解析
-- 测试不同的输出目标
+- 验证配置解析和路径解析
 
 ## 扩展性
 
-1. **新的输出目标**：
-   - 网络日志（syslog, ELK）
-   - 数据库日志
-   - 消息队列
-
-2. **新的格式**：
-   - 自定义格式化器
-   - 彩色输出
-   - 模板化格式
-
-3. **高级功能**：
-   - 日志采样
-   - 日志过滤规则
-   - 日志聚合
-
-4. **监控集成**：
-   - Metrics 导出
-   - 分布式追踪
-   - 告警集成
+1. **新的输出目标**：syslog、ELK、数据库、消息队列
+2. **新的格式**：自定义格式化器、彩色输出、模板化
+3. **高级功能**：日志采样、过滤规则、聚合
+4. **监控集成**：Metrics 导出、分布式追踪、告警

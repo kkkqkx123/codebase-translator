@@ -2,14 +2,14 @@
 
 ## 概述
 
-Writer 模块负责将翻译结果写回文件，支持原子写入、备份创建、预览模式和并发写入，确保文件写入的安全性和可靠性。
+Writer 模块负责将翻译结果写回文件，支持原子写入、备份创建、预览模式和并发写入，并在写回时处理编码与换行符，确保文件写入的安全性和可靠性。
 
 ## 设计目的
 
-1. **原子写入**：确保文件写入的原子性，避免写入过程中的文件损坏
-2. **备份机制**：自动创建备份，防止翻译错误导致的数据丢失
-3. **预览模式**：在不修改文件的情况下预览翻译结果
-4. **并发写入**：支持并发写入多个文件，提高性能
+1. **原子写入**：临时文件 + 重命名，避免写入过程中损坏原文件
+2. **备份机制**：写回前自动创建备份，降低误翻译造成的损失
+3. **预览模式**：不修改文件即可查看翻译差异
+4. **并发写入**：支持多文件并发写回，并限制并发与超时
 
 ## 核心组件
 
@@ -18,125 +18,33 @@ Writer 模块负责将翻译结果写回文件，支持原子写入、备份创�
 **位置**：`src/writer/core.rs`
 
 **职责**：
-- 应用翻译到文件内容
-- 处理单行和多行翻译
-- 保护格式和占位符
+- 将翻译结果应用到文件内容
+- 组合多行与单行替换
 
-**关键功能**：
+**关键 API**：
 ```rust
 pub struct TranslationApplier;
 
 impl TranslationApplier {
-    pub fn apply_translations(content: &str, units: &[TranslationUnit]) -> Result<String> {
-        if units.is_empty() {
-            return Ok(content.to_string());
-        }
-
-        let line_ending = detect_line_ending(content);
-        let normalized_content = content.replace("\r\n", "\n");
-
-        // 步骤 1: 处理多行合并单元（逆序以避免偏移问题）
-        let multiline_units: Vec<&TranslationUnit> = units
-            .iter()
-            .filter(|u| {
-                u.start_pos.line != u.end_pos.line || u.content.contains('\n')
-            })
-            .collect();
-
-        let result = if multiline_units.is_empty() {
-            // 只有单行单元
-            Self::apply_single_line_units(&normalized_content, units)?
-        } else {
-            // 先处理多行单元，再处理单行单元
-            let temp = Self::apply_multiline_units(&normalized_content, &multiline_units)?;
-            Self::apply_single_line_units(&temp, units)?
-        };
-
-        // 恢复原始换行符
-        if line_ending == "\r\n" {
-            Ok(result.replace('\n', "\r\n"))
-        } else {
-            Ok(result)
-        }
-    }
-
-    fn apply_multiline_units(
-        content: &str,
-        units: &[&TranslationUnit],
-    ) -> Result<String> {
-        let lines: Vec<&str> = content.lines().collect();
-        let mut lines_vec = lines.to_vec();
-
-        // 逆序处理以避免行号偏移
-        for unit in units.iter().rev() {
-            let start_line = unit.start_pos.line - 1;  // 转换为 0-based
-            let end_line = unit.end_pos.line - 1;
-
-            if end_line >= lines_vec.len() {
-                continue;
-            }
-
-            let translation = unit.translation.as_ref()
-                .ok_or("Translation not available")?;
-
-            // 替换多行内容
-            lines_vec[start_line..=end_line].fill(translation);
-        }
-
-        Ok(lines_vec.join("\n"))
-    }
-
-    fn apply_single_line_units(
+    pub fn apply_translations(
         content: &str,
         units: &[TranslationUnit],
-    ) -> Result<String> {
-        let mut result = String::new();
-        let mut line_offset = 0;
-
-        for (line_num, line) in content.lines().enumerate() {
-            let current_line = line_num + 1;  // 转换为 1-based
-
-            // 查找该行的翻译单元
-            let translations: Vec<_> = units
-                .iter()
-                .filter(|u| u.start_pos.line == current_line)
-                .collect();
-
-            if translations.is_empty() {
-                result.push_str(line);
-            } else {
-                let mut translated_line = line.to_string();
-
-                // 逆序处理以避免偏移问题
-                for unit in translations.iter().rev() {
-                    if let Some(translation) = &unit.translation {
-                        let start = unit.start_pos.column - 1;  // 转换为 0-based
-                        let end = unit.end_pos.column;
-
-                        if start <= end && end <= translated_line.len() {
-                            translated_line.replace_range(start..end, translation);
-                        }
-                    }
-                }
-
-                result.push_str(&translated_line);
-            }
-
-            if line_num < content.lines().count() - 1 {
-                result.push('\n');
-            }
-        }
-
-        Ok(result)
-    }
+    ) -> Result<String>;
 }
 ```
 
+**应用流程**：
+1. 检测原始换行符（`detect_line_ending`）
+2. 统一为 LF 后处理
+3. 多行单元交给 `MultilineApplier::apply`（基于 `raw_match` 与 `translated`）
+4. 单行单元逐行交给 `LineApplier::apply`
+5. 恢复原始换行符（`normalize_line_ending`）
+
 **关键设计要点**：
-- 多行单元优先处理（逆序）
-- 单行单元逐行处理
-- 字节偏移精确替换
-- 换行符规范化处理
+- 使用 `TranslationUnit.translated: Option<String>`，不存在 `translation` 字段
+- 优先使用 `raw_match` 做整段替换，保留引号、注释前缀等格式
+- 多行替换按起始偏移**逆序**应用，避免偏移漂移
+- 单行替换按字符位置排序后一次性重建行内容
 
 ### 2. FileWriter
 
@@ -147,79 +55,66 @@ impl TranslationApplier {
 - 原子写入保证
 - 备份创建
 - 预览模式
+- 写回时恢复原始编码
 
-**关键功能**：
+**关键结构**：
 ```rust
 pub struct FileWriter {
-    config: WriterConfig,
+    config: Arc<RwLock<WriterConfig>>,
     project_path: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone)]
 pub struct WriterConfig {
     pub preview_only: bool,
     pub backup: bool,
     pub backup_dir: Option<PathBuf>,
+    pub max_concurrent_writes: usize,
+    pub preserve_formatting: bool,
     pub strict_encoding: bool,
-}
-
-impl FileWriter {
-    pub async fn write(&self, path: &Path, units: &[TranslationUnit]) -> Result<()> {
-        // 1. 读取文件内容
-        let content = tokio::fs::read_to_string(path).await?;
-
-        // 2. 应用翻译
-        let translated_content = TranslationApplier::apply_translations(&content, units)?;
-
-        // 3. 预览模式
-        if self.config.preview_only {
-            println!("=== {} ===", path.display());
-            println!("{}", translated_content);
-            return Ok(());
-        }
-
-        // 4. 创建备份
-        if self.config.backup {
-            self.create_backup(path).await?;
-        }
-
-        // 5. 原子写入
-        self.atomic_write(path, &translated_content).await?;
-
-        Ok(())
-    }
-
-    async fn create_backup(&self, path: &Path) -> Result<()> {
-        let backup_path = if let Some(ref backup_dir) = self.config.backup_dir {
-            backup_dir.join(path.file_name().unwrap())
-        } else {
-            let mut backup_path = path.to_path_buf();
-            backup_path.set_extension(format!("{}.bk", path.extension().unwrap().to_str().unwrap()));
-            backup_path
-        };
-
-        tokio::fs::copy(path, &backup_path).await?;
-        Ok(())
-    }
-
-    async fn atomic_write(&self, path: &Path, content: &str) -> Result<()> {
-        // 写入临时文件
-        let temp_path = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-        tokio::fs::write(&temp_path, content).await?;
-
-        // 原子重命名
-        tokio::fs::rename(&temp_path, path).await?;
-
-        Ok(())
-    }
 }
 ```
 
-**原子写入保证**：
-1. 写入临时文件
-2. 确保写入成功
-3. 原子重命名
-4. 失败时删除临时文件
+**默认值**：
+```rust
+WriterConfig {
+    preview_only: false,
+    backup: true,
+    backup_dir: None,
+    max_concurrent_writes: 10,
+    preserve_formatting: true,
+    strict_encoding: false,
+}
+```
+
+**关键 API**：
+```rust
+impl FileWriter {
+    pub fn new(config: WriterConfig) -> Self;
+    pub fn with_project_path(config: WriterConfig, project_path: PathBuf) -> Self;
+
+    pub async fn write(&self, file: &File, units: &[TranslationUnit]) -> Result<()>;
+
+    pub async fn set_preview_only_mode(&self, preview_only: bool);
+    pub async fn set_backup_mode(&self, backup: bool);
+    pub async fn config(&self) -> Result<WriterConfig>;
+}
+```
+
+**写入流程**：
+1. 读取 `File.content`（调用方已完成编码转换）
+2. 在 `spawn_blocking` 中应用翻译，避免阻塞 Runtime
+3. `preview_only` 时打印 diff 并返回，不写盘
+4. 若内容无变化则跳过写盘
+5. 按需创建备份
+6. 生成同目录临时文件 `file.tmp.{随机数}`
+7. 写入字节（按 `file.encoding` 重新编码）
+8. 复制原文件权限到临时文件
+9. `rename` 覆盖原文件
+10. 整个过程有 30 秒超时
+
+**编码处理**：
+- `file.encoding` 为空或为 UTF-8 时直接写 UTF-8 字节
+- 否则调用 `Encoder::from_utf8` 转回原始编码
 
 ### 3. ConcurrentWriter
 
@@ -227,11 +122,10 @@ impl FileWriter {
 
 **职责**：
 - 并发文件写入
-- 速率限制
-- 错误处理和重试
-- 统计收集
+- 并发上限与单文件超时
+- 结果聚合与统计
 
-**关键功能**：
+**关键结构**：
 ```rust
 pub struct ConcurrentWriter {
     config: WriterConfig,
@@ -245,84 +139,65 @@ pub struct WriteResult {
     pub error: Option<String>,
     pub units_written: usize,
 }
+```
 
+**关键 API**：
+```rust
 impl ConcurrentWriter {
-    pub async fn write_batch(
+    pub fn new(config: WriterConfig, max_concurrent: usize) -> Self;
+    pub fn with_project_path(
+        config: WriterConfig,
+        max_concurrent: usize,
+        project_path: PathBuf,
+    ) -> Self;
+
+    pub async fn write_files(
         &self,
-        writes: Vec<(PathBuf, Vec<TranslationUnit>)>,
-    ) -> Result<Vec<WriteResult>> {
-        let semaphore = Arc::new(Semaphore::new(self.max_concurrent));
-        let mut tasks = Vec::new();
+        files: Vec<(File, Vec<TranslationUnit>)>,
+    ) -> Vec<WriteResult>;
 
-        for (path, units) in writes {
-            let semaphore = Arc::clone(&semaphore);
-            let config = self.config.clone();
-            let task = tokio::spawn(async move {
-                let _permit = semaphore.acquire().await?;
-                let file_writer = FileWriter::new(config);
-                file_writer.write(&path, &units).await?;
-                Ok::<_, TranslateError>(WriteResult {
-                    path: path.clone(),
-                    success: true,
-                    error: None,
-                    units_written: units.len(),
-                })
-            });
-            tasks.push(task);
-        }
-
-        let results: Result<Vec<_>, _> = try_join_all(tasks).await?;
-        Ok(results.into_iter().collect::<Result<Vec<_>, _>>()?)
-    }
+    pub fn max_concurrent(&self) -> usize;
+    pub fn set_max_concurrent(&mut self, max: usize);
 }
 ```
 
-**并发控制**：
-- 信号量限制并发数
-- 异步任务池
-- 错误隔离
+另有 `ConcurrentWriteStats::from_results(&[WriteResult])` 计算成功数/成功率。
 
-### 4. FormatProtector
+**并发控制**：
+- `Semaphore::new(max_concurrent)`
+- `JoinSet` 管理任务
+- 单文件 60 秒超时
+- 失败不会中断其他文件，统一在 `WriteResult` 中返回
+
+### 4. 格式保护工具
 
 **位置**：`src/writer/format/`
 
 **职责**：
-- 保护格式化字符串
-- 识别和保护占位符
-- 确保翻译后格式正确
+- `format/prefix.rs`：识别并重建注释前缀（`//`、`///`、`//!`、`/*`、`*`、`#`）
+- `format/replacement.rs`：在 `raw_match` 中定位提取文本并替换，处理块注释、引号与字节/字符偏移
 
-**关键功能**：
+**关键 API**：
 ```rust
-pub struct FormatProtector {
-    patterns: Vec<Regex>,
+pub fn extract_comment_prefix(line: &str) -> String;
+
+pub enum CommentPrefix {
+    Line, Doc, ModuleDoc, Block, BlockDoc, Star, Hash, None,
 }
 
-impl FormatProtector {
-    pub fn protect(&self, content: &str) -> Result<String> {
-        let mut protected = content.to_string();
-        let mut placeholder_map = HashMap::new();
-
-        for (idx, pattern) in self.patterns.iter().enumerate() {
-            let matches: Vec<_> = pattern.find_iter(&protected).collect();
-            for m in matches {
-                let placeholder = format!("__PLACEHOLDER_{}__", idx);
-                placeholder_map.insert(placeholder.clone(), m.as_str().to_string());
-                protected = protected.replace(m.as_str(), &placeholder);
-            }
-        }
-
-        Ok(protected)
-    }
-
-    pub fn restore(&self, protected: &str) -> Result<String> {
-        let mut restored = protected.to_string();
-
-        // 简单的占位符替换
-        // 实际实现需要更复杂的逻辑
-        Ok(restored)
-    }
+impl CommentPrefix {
+    pub fn detect(line: &str) -> (Self, String);
+    pub fn is_block_marker(&self) -> bool;
+    pub fn is_doc_comment(&self) -> bool;
 }
+
+pub fn replace_in_raw_match(raw_match: &str, extracted: &str, translated: &str) -> String;
+pub fn byte_to_char_pos(s: &str, byte_pos: usize) -> usize;
 ```
+
+**注意**：占位符/格式字符串保护（printf、Python、Rust、模板字符串）由
+`src/parser/scanner/placeholder.rs` 的 `PlaceholderProtector` / `FormatProtector`
+在解析阶段完成；writer 阶段只负责带格式替换。
 
 ### 5. LineApplier
 
@@ -330,43 +205,22 @@ impl FormatProtector {
 
 **职责**：
 - 单行翻译应用
-- 精确的字节偏移替换
-- 行级处理
+- 精确的字符位置替换
 
-**关键功能**：
+**关键 API**：
 ```rust
 pub struct LineApplier;
 
 impl LineApplier {
-    pub fn apply_to_line(
-        line: &str,
-        units: &[TranslationUnit],
-        line_num: usize,
-    ) -> Result<String> {
-        let mut result = line.to_string();
-
-        // 获取当前行的所有翻译单元
-        let line_units: Vec<_> = units
-            .iter()
-            .filter(|u| u.start_pos.line == line_num)
-            .collect();
-
-        // 逆序处理以避免偏移问题
-        for unit in line_units.iter().rev() {
-            if let Some(translation) = &unit.translation {
-                let start = unit.start_pos.column - 1;
-                let end = unit.end_pos.column;
-
-                if start <= end && end <= result.len() {
-                    result.replace_range(start..end, translation);
-                }
-            }
-        }
-
-        Ok(result)
-    }
+    pub fn apply(line: &str, units: &[&TranslationUnit]) -> String;
 }
 ```
+
+**处理逻辑**：
+- 过滤 `should_translate=false` 与缺少 `translated` 的单元
+- 优先按 `raw_match` 与 `start_pos` 计算字符位置
+- 回退到唯一匹配 `raw_match` / `content`
+- 按起始位置排序后一次性重建行，避免多次 `replace_range` 的偏移问题
 
 ### 6. MultilineApplier
 
@@ -374,272 +228,159 @@ impl LineApplier {
 
 **职责**：
 - 多行翻译应用
-- 块注释处理
-- 跨行内容替换
+- 块注释/多行字符串处理
 
-**关键功能**：
+**关键 API**：
 ```rust
 pub struct MultilineApplier;
 
 impl MultilineApplier {
-    pub fn apply_to_content(
-        content: &str,
-        units: &[TranslationUnit],
-    ) -> Result<String> {
-        let lines: Vec<&str> = content.lines().collect();
-        let mut lines_vec = lines.to_vec();
-
-        // 逆序处理多行单元
-        for unit in units.iter().rev() {
-            if unit.start_pos.line == unit.end_pos.line {
-                continue;  // 跳过单行单元
-            }
-
-            let start_line = unit.start_pos.line - 1;
-            let end_line = unit.end_pos.line - 1;
-
-            if end_line >= lines_vec.len() {
-                continue;
-            }
-
-            if let Some(translation) = &unit.translation {
-                // 替换多行内容
-                lines_vec[start_line..=end_line].fill(translation);
-            }
-        }
-
-        Ok(lines_vec.join("\n"))
-    }
+    pub fn apply(content: &str, units: &[&TranslationUnit]) -> String;
+    pub fn format_translation(raw_match: &str, translated: &str, ...) -> String;
 }
 ```
+
+**处理逻辑**：
+- 只处理同时具备 `raw_match` 与 `translated` 的单元
+- 用偏移定位原文，按起始偏移**降序**应用替换
+- 根据注释前缀重建每行格式（例如保留 ` * `）
 
 ## 技术选型
 
 ### 异步 I/O
-- **Tokio fs**：异步文件系统操作
-  - 高性能异步 I/O
-  - 非阻塞操作
-  - 零成本抽象
+- **Tokio fs**：异步读写、重命名、权限复制
+- **spawn_blocking**：CPU 密集的文本应用
 
 ### 原子操作
-- **临时文件 + 重命名**：跨平台原子写入
-  - 写入临时文件
-  - 确保数据完整性
-  - 原子重命名
+- **临时文件 + 重命名**：同目录临时文件，`rename` 覆盖目标
+- **权限保留**：写盘前复制原文件权限
 
 ### 并发控制
-- **Tokio Semaphore**：并发限制
-- **JoinSet**：任务管理
-- **Arc<T>**：共享状态
+- **Tokio Semaphore**：并发上限
+- **JoinSet**：任务管理与结果收集
+- **Arc<RwLock<WriterConfig>>**：运行时切换预览/备份模式
 
-### 序列化
-- **UUID**：临时文件命名
-  - 唯一性保证
-  - 避免冲突
+### 唯一性
+- **rand**：临时文件随机后缀
+- **chrono**：备份文件名时间戳
 
 ## 关键设计要点
 
 ### 1. 原子写入
 
 ```rust
-async fn atomic_write(&self, path: &Path, content: &str) -> Result<()> {
-    // 1. 创建临时文件
-    let temp_path = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+let temp_path = file_path.with_extension(format!("tmp.{}", rand::random::<u64>()));
 
-    // 2. 写入内容
-    tokio::fs::write(&temp_path, content).await
-        .map_err(|e| {
-            // 清理临时文件
-            let _ = std::fs::remove_file(&temp_path);
-            TranslateError::Io(format!("Failed to write temp file: {}", e))
-        })?;
+tokio::fs::write(&temp_path, output_bytes).await
+    .map_err(|e| {
+        // 失败时清理临时文件
+        TranslateError::Io(format!("Failed to write temporary file: {e}"))
+    })?;
 
-    // 3. 原子重命名
-    tokio::fs::rename(&temp_path, path).await
-        .map_err(|e| {
-            // 清理临时文件
-            let _ = std::fs::remove_file(&temp_path);
-            TranslateError::Io(format!("Failed to rename temp file: {}", e))
-        })?;
-
-    Ok(())
-}
+self.preserve_metadata(file_path, &temp_path).await?;
+tokio::fs::rename(&temp_path, file_path).await?;
 ```
 
 **优势**：
 - 写入失败不影响原文件
-- 原子操作保证一致性
-- 跨平台兼容
+- 重命名保证替换的原子性
+- 保留原文件权限
 
 ### 2. 备份策略
 
 ```rust
-async fn create_backup(&self, path: &Path) -> Result<()> {
-    let backup_path = if let Some(ref backup_dir) = self.config.backup_dir {
-        // 使用指定备份目录
-        backup_dir.join(path.file_name().unwrap())
-    } else {
-        // 在原文件同目录创建备份
-        let mut backup_path = path.to_path_buf();
-        backup_path.set_extension(format!(
-            "{}.bk",
-            path.extension().unwrap().to_str().unwrap()
-        ));
-        backup_path
-    };
+let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S");
+let ext = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+let base = file_path.file_stem().and_then(|s| s.to_str()).unwrap_or("backup");
 
-    // 创建备份目录
-    if let Some(parent) = backup_path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
-
-    // 复制文件
-    tokio::fs::copy(path, &backup_path).await?;
-
-    Ok(())
-}
+// 备份路径
+// 1. 配置了 backup_dir：backup_dir/<相对目录>/{base}_{timestamp}.bak.{ext}
+// 2. 未配置但提供 project_path：project/.translator/backups/<相对目录>/{base}_{timestamp}.bak.{ext}
+// 3. 都没有：与原文件同目录
 ```
 
-**备份命名**：
-- 默认：`file.ext.bk`
-- 自定义目录：`backup_dir/file.ext.bk`
+**备份命名**：`{stem}_{YYYYMMDD_HHMMSS}.bak.{ext}`
+
+**失败策略**：备份失败只记录警告，不阻止写回（与原实现一致）。
 
 ### 3. 换行符处理
 
 ```rust
-pub fn detect_line_ending(content: &str) -> &'static str {
-    if content.contains("\r\n") {
-        "\r\n"
-    } else if content.contains('\r') {
-        "\r"
-    } else {
-        "\n"
-    }
+pub fn detect_line_ending(content: &str) -> &str {
+    if content.contains("\r\n") { "\r\n" } else { "\n" }
 }
 
-pub fn normalize_line_ending(content: &str) -> String {
-    content.replace("\r\n", "\n").replace('\r', "\n")
-}
-
-pub fn restore_line_ending(content: &str, original: &str) -> String {
-    let line_ending = detect_line_ending(original);
+pub fn normalize_line_ending(content: &str, line_ending: &str) -> String {
     if line_ending == "\r\n" {
-        content.replace('\n', "\r\n")
-    } else if line_ending == "\r" {
-        content.replace('\n', "\r")
+        content.replace("\r\n", "\n").replace('\n', "\r\n")
     } else {
-        content.to_string()
+        content.replace("\r\n", "\n")
     }
 }
 ```
 
-**处理流程**：
-1. 检测原始换行符
-2. 规范化为 LF
-3. 处理内容
-4. 恢复原始换行符
+**说明**：
+- 只区分 CRLF 与 LF，**不单独处理 CR**
+- `preserve_formatting=false` 时不做换行恢复
 
 ### 4. 字节偏移处理
 
+翻译单元的位置信息同时包含字节偏移（`Position.offset`）与行列号。
+`LineApplier` 在 `raw_match` 场景下优先使用字节位置，再转换为字符位置：
+
 ```rust
-pub fn replace_by_offset(
-    content: &str,
-    offset: usize,
-    length: usize,
-    replacement: &str,
-) -> Result<String> {
-    let bytes = content.as_bytes();
-
-    if offset + length > bytes.len() {
-        return Err("Offset out of bounds".into());
-    }
-
-    let mut result = String::with_capacity(content.len() - length + replacement.len());
-
-    // 前置内容
-    result.push_str(&content[..offset]);
-
-    // 替换内容
-    result.push_str(replacement);
-
-    // 后置内容
-    result.push_str(&content[offset + length..]);
-
-    Ok(result)
-}
+let (start_char, end_char) = Self::calculate_char_positions(line, unit);
 ```
 
 **关键要点**：
-- 使用字节偏移而非字符偏移
-- 处理 UTF-8 编码
-- 边界检查
+- 字符串切片必须落在 UTF-8 字符边界
+- 同一行存在重复文本时优先使用偏移，避免替换错位置
+- 无法定位时跳过该单元，而不是错误替换
 
 ### 5. 并发写入
 
 ```rust
-pub async fn write_concurrent(
-    &self,
-    writes: Vec<(PathBuf, Vec<TranslationUnit>)>,
-) -> Result<Vec<WriteResult>> {
-    let semaphore = Arc::new(Semaphore::new(self.max_concurrent));
-    let mut results = Vec::new();
+let semaphore = Arc::new(Semaphore::new(self.max_concurrent));
+let mut join_set = JoinSet::new();
 
-    let tasks: Vec<_> = writes.into_iter().map(|(path, units)| {
-        let semaphore = Arc::clone(&semaphore);
-        let writer = self.clone();
-
-        tokio::spawn(async move {
-            let _permit = semaphore.acquire().await?;
-            match writer.write(&path, &units).await {
-                Ok(()) => Ok(WriteResult {
-                    path: path.clone(),
-                    success: true,
-                    error: None,
-                    units_written: units.len(),
-                }),
-                Err(e) => Ok(WriteResult {
-                    path: path.clone(),
-                    success: false,
-                    error: Some(e.to_string()),
-                    units_written: 0,
-                }),
-            }
-        })
-    }).collect();
-
-    // 等待所有任务完成
-    let task_results: Result<Vec<_>, _> = try_join_all(tasks).await?;
-
-    // 收集结果
-    for task_result in task_results {
-        results.push(task_result??);
-    }
-
-    Ok(results)
+for (file, units) in files {
+    let permit = semaphore.clone().acquire_owned().await.unwrap();
+    join_set.spawn(async move {
+        let _permit = permit;
+        let writer = FileWriter::new(config);
+        match tokio::time::timeout(FILE_WRITE_TIMEOUT, writer.write(&file, &units)).await {
+            Ok(Ok(())) => WriteResult { success: true, .. },
+            Ok(Err(e)) => WriteResult { success: false, error: Some(e.to_string()), .. },
+            Err(_) => WriteResult { success: false, error: Some("timeout".into()), .. },
+        }
+    });
 }
 ```
 
 **并发控制**：
 - 信号量限制并发数
-- 独立的错误处理
-- 结果聚合
+- 单文件独立超时
+- 结果聚合，不因单文件失败中断批次
 
 ## 使用示例
 
 ### 基本写入
 
 ```rust
+use std::path::PathBuf;
 use codebase_translate::writer::{FileWriter, WriterConfig};
 
 let config = WriterConfig {
     preview_only: false,
     backup: true,
-    backup_dir: Some(Path::new(".translate/backups")),
+    backup_dir: Some(PathBuf::from(".translator/backups")),
+    max_concurrent_writes: 10,
+    preserve_formatting: true,
     strict_encoding: false,
 };
 
-let writer = FileWriter::new(config);
-writer.write(&path, &units).await?;
+let writer = FileWriter::with_project_path(config, PathBuf::from("/workspace/my-project"));
+writer.write(&file, &units).await?;
 ```
 
 ### 预览模式
@@ -647,32 +388,28 @@ writer.write(&path, &units).await?;
 ```rust
 let config = WriterConfig {
     preview_only: true,
-    backup: false,
-    backup_dir: None,
-    strict_encoding: false,
+    ..WriterConfig::default()
 };
 
 let writer = FileWriter::new(config);
-writer.write(&path, &units).await?;  // 只打印，不写入
+writer.write(&file, &units).await?;  // 打印 diff，不写入
 ```
 
 ### 并发写入
 
 ```rust
-use codebase_translate::writer::{ConcurrentWriter, WriterConfig};
+use codebase_translate::writer::ConcurrentWriter;
 
-let config = WriterConfig::default();
-let writer = ConcurrentWriter::new(config, 4);  // 最大并发 4
+let writer = ConcurrentWriter::new(WriterConfig::default(), 4);
 
-let writes = vec![
-    (path1, units1),
-    (path2, units2),
-    (path3, units3),
-];
+let results = writer.write_files(vec![
+    (file1, units1),
+    (file2, units2),
+    (file3, units3),
+]).await;
 
-let results = writer.write_batch(writes).await?;
 for result in results {
-    println!("{:?}: {}", result.path, result.success);
+    println!("{:?}: success={}", result.path, result.success);
 }
 ```
 
@@ -681,54 +418,29 @@ for result in results {
 ```rust
 use codebase_translate::writer::TranslationApplier;
 
-let content = "fn main() {
-    // 这是注释
-    println!(\"Hello\");
-}";
-
+let content = "fn main() {\n    // 这是注释\n    println!(\"Hello\");\n}";
 let translated = TranslationApplier::apply_translations(content, &units)?;
 ```
 
 ## 性能考量
 
 1. **原子写入**：
-   - 临时文件写入
-   - 避免文件锁
-   - 快速重命名
-
+   - 同目录临时文件避免跨文件系统重命名
+   - 仅在内容变化时写盘
 2. **并发优化**：
-   - 信号量控制
-   - 独立任务
-   - 错误隔离
-
+   - 信号量控制并发
+   - `JoinSet` 汇总结果
+   - 单文件超时防止卡死
 3. **内存效率**：
-   - 流式处理
-   - 及时释放
-   - 避免克隆
-
+   - 内容在 `spawn_blocking` 中处理
+   - 应用器按需构建替换列表
 4. **I/O 优化**：
-   - 批量写入
-   - 缓冲区优化
-   - 异步 I/O
+   - 备份/写入均为异步 I/O
+   - 写回使用一次 `write` + 一次 `rename`
 
 ## 扩展性
 
-1. **新的写入策略**：
-   - 增量写入
-   - 差异写入
-   - 压缩写入
-
-2. **高级备份**：
-   - 版本控制
-   - 增量备份
-   - 远程备份
-
-3. **格式保护**：
-   - 语法高亮
-   - 代码格式化
-   - Lint 检查
-
-4. **集成第三方**：
-   - Git 集成
-   - IDE 集成
-   - CI/CD 集成
+1. **新的写入策略**：增量写入、差异写入、压缩写入
+2. **高级备份**：版本控制、增量备份、远程备份
+3. **格式保护**：语法高亮、代码格式化、Lint 检查
+4. **集成第三方**：Git、IDE、CI/CD

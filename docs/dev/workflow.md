@@ -1,17 +1,15 @@
 # Workflow Module Design
 
-> 说明：本文档包含早期设计草案，部分接口（如 `WorkflowBuilder` 注入 `Arc<dyn Scanner>`）与当前实现不同。当前实现以 `src/workflow/` 为准。
-
 ## 概述
 
-Workflow 模块提供翻译工作流的编排和执行，协调扫描、解析、翻译、写入等各个模块，实现端到端的翻译流程。
+Workflow 模块提供翻译工作流的编排和执行，协调扫描、解析、翻译、写入、缓存与统计等模块，实现端到端的翻译流程。
 
 ## 设计目的
 
-1. **流程编排**：协调各个模块，实现完整的翻译流程
-2. **错误处理**：统一的错误处理和恢复机制
-3. **进度跟踪**：实时跟踪翻译进度，提供用户反馈
-4. **并发控制**：优化并发策略，提高翻译效率
+1. **流程编排**：协调各模块，完成扫描到写回的完整流程
+2. **错误处理**：单文件失败不中断整体流程，统一汇总失败统计
+3. **进度跟踪**：向 Reporter 上报文件总数、进度与错误
+4. **并发控制**：按项目并发配置与写入并发上限控制文件级并行
 
 ## 核心组件
 
@@ -20,274 +18,175 @@ Workflow 模块提供翻译工作流的编排和执行，协调扫描、解析�
 **位置**：`src/workflow/executor.rs`
 
 **职责**：
-- 翻译工作流执行器
-- 协调各个处理阶段
-- 处理错误和重试
+- 工作流执行器
+- 扫描文件、构建组件、逐文件处理并汇总统计
 
-**关键功能**：
+**关键字段**：
 ```rust
 pub struct TranslationWorkflow {
-    config: WorkflowConfig,
-    scanner: Arc<dyn Scanner>,
-    parser: Arc<ParserCoordinator>,
-    cache: Option<Arc<BinaryCache>>,
-    translator: Arc<TranslationService>,
-    writer: Arc<FileWriter>,
-    reporter: Arc<dyn Reporter>,
-}
-
-impl TranslationWorkflow {
-    pub async fn execute(&self) -> Result<WorkflowResult> {
-        // 阶段 1: 扫描文件
-        let entries = self.scan_files().await?;
-
-        // 阶段 2: 处理每个文件
-        let mut results = Vec::new();
-        for entry in entries {
-            match self.process_file(&entry).await {
-                Ok(result) => results.push(result),
-                Err(e) => {
-                    self.reporter.report_error(&entry.path, &e);
-                    // 继续处理下一个文件
-                }
-            }
-        }
-
-        // 阶段 3: 生成报告
-        let stats = self.reporter.get_stats().ok_or("Stats not available")?;
-        let report = self.reporter.final_report(&stats, ReportFormat::Text)?;
-
-        Ok(WorkflowResult {
-            success: !self.reporter.has_errors(),
-            report,
-            stats,
-        })
-    }
-
-    async fn process_file(&self, entry: &FileEntry) -> Result<FileProcessResult> {
-        // 1. 读取文件
-        let content = std::fs::read_to_string(&entry.path)?;
-
-        // 2. 检查缓存
-        let file_hash = calculate_hash(&content);
-        let config_hash = self.config_hash();
-        if let Some(cache) = &self.cache {
-            if let Some(cache_entry) = cache.get(&file_hash, &config_hash)? {
-                self.reporter.report_cache_hit();
-                return Ok(FileProcessResult::Cached);
-            }
-            self.reporter.report_cache_miss();
-        }
-
-        // 3. 检测编码并转换为 UTF-8
-        let encoding = self.detector.detect_file(&entry.path)?;
-        let utf8_content = if encoding.encoding != EncodingType::UTF8 {
-            self.encoder.convert_file_to_utf8(&entry.path, &encoding.encoding.to_string())?;
-            std::fs::read_to_string(&entry.path)?
-        } else {
-            content
-        };
-
-        // 4. 解析文件，提取翻译单元
-        let file = File::new(entry.path.clone(), utf8_content, "utf-8");
-        let units = self.parser.parse_file(&file).await?;
-
-        if units.is_empty() {
-            return Ok(FileProcessResult::NoContent);
-        }
-
-        // 5. 过滤语言
-        let units: Vec<_> = units.into_iter()
-            .filter(|u| self.language_filter.should_include(&u.content))
-            .collect();
-
-        if units.is_empty() {
-            return Ok(FileProcessResult::NoMatchingLanguage);
-        }
-
-        // 6. 翻译单元
-        let translated_units = self.translator
-            .translate_units(&units, &self.config.source_lang, &self.config.target_lang)
-            .await?;
-
-        // 7. 写入文件
-        self.writer.write(&entry.path, &translated_units).await?;
-
-        // 8. 更新缓存
-        if let Some(cache) = &self.cache {
-            cache.set(&CacheEntry {
-                file_hash,
-                config_hash,
-                timestamp: chrono::Utc::now().timestamp(),
-                units: translated_units,
-            })?;
-        }
-
-        Ok(FileProcessResult::Success(translated_units.len()))
-    }
+    global_config: GlobalConfig,
+    project_config: ProjectConfig,
+    workflow_config: WorkflowConfig,
+    reporter: Option<Arc<dyn Reporter>>,
 }
 ```
+
+**构造与执行**：
+```rust
+impl TranslationWorkflow {
+    pub fn new(
+        global_config: GlobalConfig,
+        project_config: ProjectConfig,
+        workflow_config: WorkflowConfig,
+    ) -> Self;
+
+    pub fn from_configs_with_path(
+        global_config: GlobalConfig,
+        project_config: ProjectConfig,
+        root_path: impl Into<String>,
+    ) -> Self;
+
+    pub fn with_reporter(mut self, reporter: Arc<dyn Reporter>) -> Self;
+
+    pub fn execute(&self) -> Result<WorkflowResult>;   // 同步方法
+}
+```
+
+**执行流程**：
+1. 使用 `FSScanner` 扫描 `root_path`（include/exclude/gitignore 来自 `WorkflowConfig`）
+2. `reporter.report_total_files(files.len())`
+3. 通过 `WorkflowBuilder::new(global, project, root).build_with_reporter()` 构建组件
+4. 文件为空时直接 `stats.finalize()` 并返回
+5. 构建 `FileProcessor` 并启用延迟缓存（`with_deferred_cache`）
+6. 按 `min(workflow.concurrency, writer.max_concurrent_writes)` 决定是否用 Rayon 线程池并行
+7. 逐结果合并 `TranslationStats`，上报进度；失败文件记录错误并继续
+8. `cache.flush()` 一次性落盘缓存
+9. 合并 `SharedStats` 中的 translator / LLM provider 统计
+10. `stats.finalize()`、`reporter.finalize(&stats)`
+11. `success = failed_files == 0 && stats.failed_files == 0`
+
+> `execute` 不是 `async fn`。异步翻译/写入由 `TranslationService` 内部 Runtime
+> 和 `FileWriter` 的 async API 承担，工作流本身是同步调度层。
 
 ### 2. WorkflowBuilder
 
 **位置**：`src/workflow/builder.rs`
 
 **职责**：
-- 工作流构建器
-- 组装各个组件
-- 验证配置
+- 组装工作流所需的全部组件
+- 校验/警告不支持的 include 扩展名
 
-**关键功能**：
+**关键结构**：
 ```rust
 pub struct WorkflowBuilder {
-    config: Option<WorkflowConfig>,
-    scanner: Option<Arc<dyn Scanner>>,
-    parser: Option<Arc<ParserCoordinator>>,
-    cache: Option<Arc<BinaryCache>>,
-    translator: Option<Arc<TranslationService>>,
-    writer: Option<Arc<FileWriter>>,
+    global_config: GlobalConfig,
+    project_config: ProjectConfig,
+    root_path: String,
     reporter: Option<Arc<dyn Reporter>>,
 }
 
-impl WorkflowBuilder {
-    pub fn new() -> Self {
-        Self {
-            config: None,
-            scanner: None,
-            parser: None,
-            cache: None,
-            translator: None,
-            writer: None,
-            reporter: None,
-        }
-    }
-
-    pub fn with_config(mut self, config: WorkflowConfig) -> Self {
-        self.config = Some(config);
-        self
-    }
-
-    pub fn with_scanner(mut self, scanner: Arc<dyn Scanner>) -> Self {
-        self.scanner = Some(scanner);
-        self
-    }
-
-    pub fn with_parser(mut self, parser: Arc<ParserCoordinator>) -> Self {
-        self.parser = Some(parser);
-        self
-    }
-
-    pub fn with_cache(mut self, cache: Option<Arc<BinaryCache>>) -> Self {
-        self.cache = cache;
-        self
-    }
-
-    pub fn with_translator(mut self, translator: Arc<TranslationService>) -> Self {
-        self.translator = Some(translator);
-        self
-    }
-
-    pub fn with_writer(mut self, writer: Arc<FileWriter>) -> Self {
-        self.writer = Some(writer);
-        self
-    }
-
-    pub fn with_reporter(mut self, reporter: Arc<dyn Reporter>) -> Self {
-        self.reporter = Some(reporter);
-        self
-    }
-
-    pub fn build(self) -> Result<TranslationWorkflow> {
-        // 验证必要组件
-        let config = self.config.ok_or("Config is required")?;
-        let scanner = self.scanner.unwrap_or_else(|| Arc::new(FSScanner::new()));
-        let parser = self.parser.ok_or("Parser is required")?;
-        let translator = self.translator.ok_or("Translator is required")?;
-        let writer = self.writer.ok_or("Writer is required")?;
-        let reporter = self.reporter.unwrap_or_else(|| {
-            Arc::new(DefaultReporter::new(SharedStats::new()))
-        });
-
-        Ok(TranslationWorkflow {
-            config,
-            scanner,
-            parser,
-            cache: self.cache,
-            translator,
-            writer,
-            reporter,
-        })
-    }
+pub struct WorkflowComponents {
+    pub cache: DirectoryCache,
+    pub translator: crate::translator::service::TranslationService,
+    pub parser: crate::parser::ParserCoordinator,
+    pub writer: crate::writer::FileWriter,
+    pub detector: Detector,
+    pub encoder: Encoder,
+    pub shared_stats: Arc<SharedStats>,
 }
 ```
+
+**关键 API**：
+```rust
+impl WorkflowBuilder {
+    pub fn new(
+        global_config: GlobalConfig,
+        project_config: ProjectConfig,
+        root_path: impl Into<String>,
+    ) -> Self;
+
+    pub fn with_reporter(mut self, reporter: Arc<dyn Reporter>) -> Self;
+    pub fn build(&self) -> Result<WorkflowComponents>;
+    pub fn build_with_reporter(&self) -> Result<(WorkflowComponents, Arc<dyn Reporter>)>;
+
+    pub fn global_config(&self) -> &GlobalConfig;
+    pub fn project_config(&self) -> &ProjectConfig;
+    pub fn root_path(&self) -> &str;
+    pub fn reporter(&self) -> Option<&Arc<dyn Reporter>>;
+}
+```
+
+**组件来源**：
+- `cache`：`CacheFactory::create_directory(&project.cache, root_path)`
+- `translator`：`create_translation_service_with_stats(...)`
+- `parser`：`ParserFactory::create(&project_config)`
+- `writer`：`WriterFactory::from_project_config(&project_config, Some(root_path))`
+- `detector` / `encoder`：按 `project.encoding` 构建
+- `shared_stats`：`Arc<SharedStats>`
 
 ### 3. FileProcessor
 
 **位置**：`src/workflow/file_processor.rs`
 
 **职责**：
-- 单文件处理器
-- 封装文件处理逻辑
-- 提供重试机制
+- 单文件处理：大小/二进制检查、缓存、编码、解析、翻译、写回、缓存提交
 
-**关键功能**：
+**关键结构**：
 ```rust
-pub struct FileProcessor {
-    parser: Arc<ParserCoordinator>,
-    translator: Arc<TranslationService>,
-    writer: Arc<FileWriter>,
-    max_retries: usize,
-}
-
-impl FileProcessor {
-    pub async fn process(&self, file: &File) -> Result<FileProcessResult> {
-        let mut attempts = 0;
-        let max_attempts = self.max_retries + 1;
-
-        loop {
-            attempts += 1;
-
-            match self.try_process(file).await {
-                Ok(result) => return Ok(result),
-                Err(e) if attempts >= max_attempts => return Err(e),
-                Err(e) => {
-                    tracing::warn!(
-                        file = %file.path.display(),
-                        attempt = attempts,
-                        error = %e,
-                        "File processing failed, retrying"
-                    );
-                    // 延迟后重试
-                    tokio::time::sleep(Duration::from_millis(100 * attempts as u64)).await;
-                }
-            }
-        }
-    }
-
-    async fn try_process(&self, file: &File) -> Result<FileProcessResult> {
-        // 1. 解析文件
-        let units = self.parser.parse_file(file).await?;
-
-        // 2. 翻译单元
-        let translated_units = self.translator
-            .translate_units(&units, "zh", "en")
-            .await?;
-
-        // 3. 写入文件
-        self.writer.write(&file.path, &translated_units).await?;
-
-        Ok(FileProcessResult::Success(translated_units.len()))
-    }
+pub struct FileProcessor<'a> {
+    cache: &'a DirectoryCache,
+    translator: &'a TranslationService,
+    parser: &'a ParserCoordinator,
+    writer: &'a FileWriter,
+    detector: &'a Detector,
+    encoder: &'a Encoder,
+    project_config: &'a ProjectConfig,
+    reporter: Option<Arc<dyn Reporter>>,
+    defer_cache: bool,
 }
 ```
+
+**关键 API**：
+```rust
+impl<'a> FileProcessor<'a> {
+    pub fn new(
+        cache: &'a DirectoryCache,
+        translator: &'a TranslationService,
+        parser: &'a ParserCoordinator,
+        writer: &'a FileWriter,
+        detector: &'a Detector,
+        encoder: &'a Encoder,
+        project_config: &'a ProjectConfig,
+        reporter: Option<Arc<dyn Reporter>>,
+    ) -> Self;
+
+    pub fn with_deferred_cache(mut self) -> Self;
+
+    pub fn process(
+        &self,
+        file_path: &Path,
+        modified_time: i64,
+    ) -> Result<FileProcessResult>;   // 同步方法
+}
+```
+
+**单文件流程**：
+1. **大小限制**：超过 `project.limits.max_file_size` 直接跳过
+2. **二进制嗅探**：`core::binary::is_likely_binary` 命中则跳过
+3. **缓存检查**：计算文件哈希与配置哈希，`is_valid(mtime) && is_translated` 命中则跳过
+4. **扩展名支持**：`parser.can_parse(path)` 不支持则跳过
+5. **编码检测**：非 UTF-8 时通过 `encoder.to_utf8` 转换
+6. **解析**：`parser.parse_file(&File)` 得到 `TranslationUnit`
+7. **过滤**：解析阶段已通过 `ContentFilter` 过滤；`should_translate=false` 的单元不送翻译
+8. **空内容处理**：全部为空/过滤时保存缓存并返回
+9. **翻译**：`translator.translate_batch_with_result(...)`，回填 `unit.translated`
+10. **写回**：`writer.write(&file, &units)`（预览模式只打印）
+11. **缓存提交**：仅在内容实际落盘后，以**写回后**文件哈希与 mtime 保存缓存
+12. **延迟缓存**：`defer_cache=true` 时调用 `cache.set_deferred`，由工作流统一 `flush`
 
 ### 4. WorkflowConfig
 
 **位置**：`src/workflow/executor.rs`
-
-**职责**：
-- 工作流配置
-- 定义扫描规则和翻译参数
 
 **关键字段**：
 ```rust
@@ -298,196 +197,180 @@ pub struct WorkflowConfig {
     pub follow_symlinks: bool,
     pub respect_gitignore: bool,
     pub gitignore_patterns: Vec<String>,
-    pub source_lang: String,
-    pub target_lang: String,
     pub concurrency: usize,
-    pub max_retries: usize,
 }
 ```
 
-### 5. WorkflowResult
+**默认值**：
+- `root_path = "."`
+- `include_patterns = ["**/*"]`
+- `exclude_patterns = []`
+- `follow_symlinks = false`
+- `respect_gitignore = true`
+- `concurrency = 1`
 
-**职责**：
-- 工作流执行结果
-- 包含统计和报告
+`From<&ProjectConfig>` 从项目配置派生 include/exclude/gitignore/concurrency。
+
+> 工作流配置不保存 `source_lang` / `target_lang` / `max_retries`；
+> 语言来自 `ProjectConfig.translate`，重试由 `BatchOptions` 控制。
+
+### 5. WorkflowResult
 
 **关键字段**：
 ```rust
 pub struct WorkflowResult {
     pub success: bool,
-    pub report: String,
     pub stats: TranslationStats,
+    pub files_processed: usize,
+    pub failed_files: usize,
+    pub duration_secs: f64,
 }
 ```
+
+> 当前结果**不包含** `report: String`；报告通过 Reporter 生成。
 
 ### 6. FileProcessResult
 
-**职责**：
-- 文件处理结果
-- 表示不同的处理状态
+**位置**：`src/workflow/file_processor.rs`
 
-**变体**：
+**类型**：结构体（不是枚举）
+
 ```rust
-pub enum FileProcessResult {
-    Success(usize),           // 成功，翻译了 N 个单元
-    Cached,                  // 使用缓存
-    NoContent,               // 无可翻译内容
-    NoMatchingLanguage,      // 无匹配语言
-    Skipped(String),         // 跳过，原因
-    Failed(String),          // 失败，错误信息
+pub struct FileProcessResult {
+    pub total_units: usize,
+    pub translated_units: usize,
+    pub cached_files: usize,
+    pub skipped_units: usize,
+    pub errors: usize,
+    pub was_written: bool,
+    pub api_calls: usize,
+    pub cache_misses: usize,
 }
 ```
+
+提供：
+- `merge(&mut self, other: &FileProcessResult)`
+- `From<FileProcessResult> for TranslationStats`（工作流用它合并统计）
 
 ## 技术选型
 
 ### 异步运行时
-- **Tokio**：异步运行时
-  - 高性能异步 I/O
-  - 调度器
-  - 定时器
-  - 丰富的生态系统
+- **Tokio**：翻译请求与文件写入的异步执行
+- 工作流通过 `TranslationService::runtime()` 复用同一 Runtime，避免逐文件新建
 
 ### 并发控制
-- **Tokio Semaphore**：并发限制
-- **Arc<RwLock<T>>**：共享状态
-- **AtomicUsize**：原子计数器
+- **Rayon**：文件级并行（`par_iter` + 固定线程池）
+- **Tokio Semaphore**：翻译请求并发限制（在 Translator 模块）
 
 ### 错误处理
-- **thiserror**：错误派生宏
-- **Result<T, E>**：显式错误处理
+- **thiserror**：`TranslateError`
+- **Result<T, E>**：显式错误传播
+- 单文件失败只影响该文件，工作流继续执行
 
 ## 关键设计要点
 
 ### 1. 工作流阶段
 
 ```
-扫描文件 → 检查缓存 → 编码检测 → 解析文件 → 过滤语言
-    ↓
-翻译单元 → 写入文件 → 更新缓存 → 统计报告
+扫描文件
+  → 构建组件（缓存/翻译/解析/写入/编码）
+  → 逐文件：
+      大小限制 → 二进制嗅探 → 缓存检查 → 扩展名检查
+      → 编码检测/转换 → 解析/过滤 → 翻译 → 写回 → 缓存提交
+  → flush 缓存 → 合并统计 → finalize → 生成/打印报告
 ```
 
 ### 2. 并发策略
 
 ```rust
-pub async fn execute_concurrent(&self) -> Result<WorkflowResult> {
-    // 扫描文件
-    let entries = self.scan_files().await?;
+let concurrency = self.workflow_config.concurrency
+    .max(1)
+    .min(self.project_config.writer.max_concurrent_writes.max(1));
 
-    // 创建信号量
-    let semaphore = Arc::new(Semaphore::new(self.config.concurrency));
-
-    // 并发处理文件
-    let tasks: Vec<_> = entries.into_iter()
-        .map(|entry| {
-            let semaphore = Arc::clone(&semaphore);
-            let processor = self.clone_processor();
-
-            tokio::spawn(async move {
-                let _permit = semaphore.acquire().await?;
-                processor.process_entry(&entry).await
-            })
-        })
-        .collect();
-
-    // 等待所有任务完成
-    let results: Result<Vec<_>, _> = try_join_all(tasks).await?;
-
-    Ok(self.aggregate_results(results))
-}
+let file_results = if concurrency > 1 && files.len() > 1 {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(concurrency)
+        .build()?;
+    pool.install(|| files.par_iter().map(&process_entry).collect::<Vec<_>>())
+} else {
+    files.iter().map(process_entry).collect::<Vec<_>>()
+};
 ```
+
+**要点**：
+- 并发上限同时受 `translate.concurrency` 与 `writer.max_concurrent_writes` 约束
+- 串行路径不需要线程池
 
 ### 3. 错误恢复
 
-```rust
-async fn process_file_with_recovery(&self, entry: &FileEntry) -> Result<FileProcessResult> {
-    match self.process_file(entry).await {
-        Ok(result) => Ok(result),
-        Err(e) => {
-            // 记录错误
-            self.reporter.report_error(&entry.path, &e);
-
-            // 尝试恢复
-            if self.is_recoverable(&e) {
-                self.recover_file(entry, &e).await?;
-            }
-
-            Err(e)
-        }
-    }
-}
-```
+- 单个文件 `process` 返回 `Err` 时，工作流记录错误、累加失败计数并继续
+- 文件内部对缓存写入失败采用“记录警告、继续流程”的策略
+- 只要存在失败文件，最终 `success=false`
 
 ### 4. 进度跟踪
 
 ```rust
-async fn process_with_progress(&self, entry: &FileEntry) -> Result<FileProcessResult> {
-    // 报告开始
-    self.reporter.report_file(&entry.path, 0);
-
-    // 处理文件
-    let result = self.process_file(entry).await?;
-
-    // 报告完成
-    if let FileProcessResult::Success(units) = result {
-        self.reporter.report_file(&entry.path, units);
-    }
-
-    // 更新进度
-    self.reporter.report_progress(
-        self.reporter.get_stats().unwrap().processed_files.load(Ordering::Relaxed),
-        self.total_files,
-    );
-
-    Ok(result)
+if let Some(ref reporter) = self.reporter {
+    reporter.report_progress(idx + 1, files.len());
 }
 ```
+
+文件级进度按完成顺序上报；错误额外调用 `reporter.report_error`。
 
 ### 5. 资源清理
 
-```rust
-impl Drop for TranslationWorkflow {
-    fn drop(&mut self) {
-        // 清理缓存
-        if let Some(cache) = &self.cache {
-            let _ = cache.close();
-        }
-
-        // 关闭翻译器
-        tokio::spawn(async move {
-            let _ = self.translator.close().await;
-        });
-    }
-}
-```
+- `WorkflowComponents` 持有 `DirectoryCache`，工作流结束时调用 `flush`
+- `TranslationService` 的 `Drop` 会 `block_on` 关闭翻译器
+- 不依赖 `tokio::spawn` 做清理，避免 Runtime 已退出时丢任务
 
 ### 6. 配置验证
 
-```rust
-impl WorkflowConfig {
-    pub fn validate(&self) -> Result<()> {
-        if self.root_path.is_empty() {
-            return Err("Root path is required".into());
-        }
-
-        if self.source_lang.is_empty() || self.target_lang.is_empty() {
-            return Err("Source and target languages are required".into());
-        }
-
-        if self.concurrency == 0 {
-            return Err("Concurrency must be greater than 0".into());
-        }
-
-        Ok(())
-    }
-}
-```
+- 根路径、include/exclude、并发在扫描/构建阶段由各组件校验
+- `ParserFactory` 会检查不支持的文件扩展名并发出警告
+- 语言/提供商/日志配置由 `ConfigLoader` 在加载阶段校验
 
 ## 使用示例
 
-### 构建工作流
+### 构建并执行工作流
 
 ```rust
-use codebase_translate::workflow::{WorkflowBuilder, WorkflowConfig};
+use std::sync::Arc;
+use codebase_translate::config::ConfigLoader;
+use codebase_translate::reporter::create_reporter;
+use codebase_translate::workflow::{TranslationWorkflow, WorkflowBuilder};
+
+let (global_config, project_config) = ConfigLoader::new()
+    .with_project_search_root("/workspace/my-project")
+    .load()?;
+
+// 方式一：先构建组件（可单独复用/检查）
+let builder = WorkflowBuilder::new(
+    global_config.clone(),
+    project_config.clone(),
+    "/workspace/my-project",
+);
+let components = builder.build()?;
+let _ = (&components.parser, &components.writer);
+
+// 方式二：直接运行工作流
+let reporter = create_reporter();
+let workflow = TranslationWorkflow::from_configs_with_path(
+    global_config,
+    project_config,
+    "/workspace/my-project",
+).with_reporter(reporter);
+
+let result = workflow.execute()?;
+println!(
+    "success={}, processed={}, failed={}, duration={:.2}s",
+    result.success, result.files_processed, result.failed_files, result.duration_secs
+);
+```
+
+### 自定义工作流配置
+
+```rust
+use codebase_translate::workflow::{TranslationWorkflow, WorkflowConfig};
 
 let config = WorkflowConfig {
     root_path: "/workspace".to_string(),
@@ -496,82 +379,31 @@ let config = WorkflowConfig {
     follow_symlinks: false,
     respect_gitignore: true,
     gitignore_patterns: vec![],
-    source_lang: "zh".to_string(),
-    target_lang: "en".to_string(),
     concurrency: 4,
-    max_retries: 3,
 };
 
-let workflow = WorkflowBuilder::new()
-    .with_config(config)
-    .with_scanner(Arc::new(FSScanner::new()))
-    .with_parser(Arc::new(parser))
-    .with_cache(Some(Arc::new(cache)))
-    .with_translator(Arc::new(translator))
-    .with_writer(Arc::new(writer))
-    .with_reporter(Arc::new(reporter))
-    .build()?;
-```
-
-### 执行工作流
-
-```rust
-let result = workflow.execute().await?;
-
-if result.success {
-    println!("{}", result.report);
-} else {
-    eprintln!("Translation failed");
-    println!("{}", result.report);
-}
-```
-
-### 并发执行
-
-```rust
-let result = workflow.execute_concurrent().await?;
+let workflow = TranslationWorkflow::new(global_config, project_config, config);
+let result = workflow.execute()?;
 ```
 
 ## 性能考量
 
 1. **并发优化**：
-   - 信号量控制并发数
-   - 避免资源耗尽
-   - 合理的默认值
-
+   - 文件级并行受写入并发上限约束
+   - 翻译请求由 Translator 模块信号量限流
 2. **I/O 优化**：
-   - 异步 I/O
-   - 连接池
-   - 批量操作
-
+   - 缓存延迟写入，工作流结束统一 flush
+   - 写回使用原子重命名
 3. **内存优化**：
-   - 流式处理
-   - 及时释放
-   - 避免克隆
-
+   - 单文件处理完成后释放文件内容
+   - 统计通过 `Arc<SharedStats>` 共享
 4. **错误处理**：
-   - 快速失败
-   - 部分成功
-   - 详细的错误信息
+   - 单文件失败不拖垮整体
+   - 失败详情进入统计与报告
 
 ## 扩展性
 
-1. **新的工作流阶段**：
-   - 预处理（代码格式化）
-   - 后处理（代码修复）
-   - 验证（编译检查）
-
-2. **高级并发**：
-   - 动态并发调整
-   - 基于负载的调度
-   - 优先级队列
-
-3. **插件系统**：
-   - 自定义处理器
-   - 中间件
-   - 钩子函数
-
-4. **分布式执行**：
-   - 多机器协作
-   - 任务分发
-   - 结果聚合
+1. **新的工作流阶段**：预处理（格式化）、后处理（修复）、验证（编译检查）
+2. **高级并发**：动态并发调整、基于负载的调度、优先级队列
+3. **插件系统**：自定义处理器、中间件、钩子
+4. **分布式执行**：多机器协作、任务分发、结果聚合
