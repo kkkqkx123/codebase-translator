@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 use super::env::expand_env_vars;
 use crate::config::global::LoggingConfig;
 use crate::core::models::CacheConfig;
+use crate::translator::common::{
+    is_known_extract_lang, is_known_source_lang, is_supported_target_lang,
+};
 use crate::translator::ProviderType;
 use tracing::debug;
 
@@ -95,12 +98,21 @@ impl ProjectConfig {
             "Validating project configuration"
         );
 
-        if self.translate.target_lang.is_empty() {
-            return Err("target language is required".to_string());
-        }
+        // Language settings: shared with the CLI override path so that both
+        // entry points enforce the same rules (see TranslateConfig::validate_lang).
+        self.translate.validate_lang()?;
 
-        if self.translate.target_lang == "auto" {
-            return Err("target language cannot be auto".to_string());
+        // filter.extract_languages only participates in local script filtering;
+        // unknown codes would silently pass everything through (see
+        // LanguageOnlyFilter), so reject them at startup like invalid
+        // globs/regexes below.
+        for lang in &self.filter.extract_languages {
+            if !is_known_extract_lang(lang) {
+                return Err(format!(
+                    "unknown extract language '{}' in filter.extract_languages (known: en, en-us, en-gb, zh, zh-cn, zh-tw, hans, hant, ja, ko, ar, ru, uk, bg)",
+                    lang
+                ));
+            }
         }
 
         // Validate glob patterns so that a typo does not get silently ignored
@@ -265,7 +277,10 @@ impl ProjectConfig {
         if !self.translate.source_langs.is_empty() {
             self.translate.source_langs.clone()
         } else {
-            vec!["AUTO".to_string()]
+            // Keep the lowercase form used by TranslateConfig::default();
+            // all AUTO checks are case-insensitive, but consistency avoids
+            // two spellings of the same default.
+            vec!["auto".to_string()]
         }
     }
 
@@ -321,14 +336,55 @@ impl TranslateConfig {
     /// - Tencent: requires lowercase ("en", "zh")
     /// - DeepLX: accepts uppercase ("EN", "ZH")
     /// - LLM: flexible, uses language names
+    ///
+    /// The casing differences are handled per-provider by
+    /// `translator::common` mapping functions; here codes are stored in
+    /// lowercase so filtering and cache hashing stay consistent regardless
+    /// of whether a value came from the config file or the CLI.
     pub fn normalize(&mut self) {
         // Normalize target language to lowercase
-        self.target_lang = self.target_lang.to_lowercase();
+        self.target_lang = self.target_lang.trim().to_lowercase();
 
         // Normalize source languages to lowercase
         for lang in &mut self.source_langs {
-            *lang = lang.to_lowercase();
+            *lang = lang.trim().to_lowercase();
         }
+        self.source_langs.retain(|lang| !lang.is_empty());
+    }
+
+    /// Validate language-related settings.
+    ///
+    /// - `target_lang` must be non-empty, not "auto", and one of the
+    ///   supported target languages (see
+    ///   `translator::common::is_supported_target_lang`);
+    /// - every `source_langs` entry must be a known source language code.
+    ///
+    /// Called from `ProjectConfig::validate()` and again after CLI overrides
+    /// (which bypass the loader's validation) so that `--target-lang AUTO`
+    /// or a typo'd source code fails fast instead of silently degrading
+    /// filtering behavior.
+    pub fn validate_lang(&self) -> Result<(), String> {
+        if self.target_lang.is_empty() {
+            return Err("target language is required".to_string());
+        }
+        if self.target_lang == "auto" {
+            return Err("target language cannot be auto".to_string());
+        }
+        if !is_supported_target_lang(&self.target_lang) {
+            return Err(format!(
+                "unsupported target language '{}' (supported: en, zh, ja, ko, de, fr, es, it, pt, ru)",
+                self.target_lang
+            ));
+        }
+        for lang in &self.source_langs {
+            if !is_known_source_lang(lang) {
+                return Err(format!(
+                    "unknown source language '{}' (known: auto, en, en-us, en-gb, zh, zh-cn, zh-tw, hans, hant, ja, ko, de, fr, es, it, pt, ru, uk, bg, ar)",
+                    lang
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -824,6 +880,40 @@ mod tests {
         invalid_config.translate.target_lang = "en".to_string();
         invalid_config.cache.directory = ".translator".to_string();
         assert!(invalid_config.validate().is_ok());
+    }
+
+    #[test]
+    fn test_validate_rejects_unsupported_target_lang() {
+        let mut config = ProjectConfig::default();
+        config.translate.target_lang = "xx".to_string();
+        let err = config.validate().unwrap_err();
+        assert!(err.contains("unsupported target language"), "got: {}", err);
+    }
+
+    #[test]
+    fn test_validate_rejects_unknown_source_lang() {
+        let mut config = ProjectConfig::default();
+        config.translate.source_langs = vec!["chinese".to_string()];
+        let err = config.validate().unwrap_err();
+        assert!(err.contains("unknown source language"), "got: {}", err);
+    }
+
+    #[test]
+    fn test_validate_rejects_unknown_extract_language() {
+        // Latin-language codes are not usable for script-level extraction:
+        // they would silently match every text and disable the filter.
+        let mut config = ProjectConfig::default();
+        config.filter.extract_languages = vec!["de".to_string()];
+        let err = config.validate().unwrap_err();
+        assert!(err.contains("filter.extract_languages"), "got: {}", err);
+    }
+
+    #[test]
+    fn test_validate_lang_accepts_variant_source_codes() {
+        let mut config = ProjectConfig::default();
+        config.translate.source_langs = vec!["zh-cn".to_string(), "EN-US".to_string()];
+        assert!(config.translate.validate_lang().is_ok());
+        assert!(config.validate().is_ok());
     }
 
     #[test]

@@ -93,6 +93,32 @@ impl QuickDetector {
         }
     }
 
+    /// Language-level detection via whatlang for non-English targets.
+    ///
+    /// `iso639_3_codes` are lowercase ISO 639-3 codes (`"deu"`, `"fra"`, ...)
+    /// compared against `Lang::code()`, which keeps call sites independent of
+    /// the crate's enum variant naming.
+    ///
+    /// Unlike [`Self::is_english`], there is no conservative fallback here:
+    /// when the text is too short or the confidence is low, the text is NOT
+    /// considered to be in the target language and stays queued for
+    /// translation (the historical behavior for these targets). This keeps
+    /// the "already translated" skip narrowly scoped to confident detections.
+    pub fn is_one_of_languages(&self, text: &str, iso639_3_codes: &[&str]) -> bool {
+        let letters = text.chars().filter(|c| c.is_alphabetic()).count();
+        if letters < 3 {
+            return false;
+        }
+
+        match whatlang::detect(text) {
+            Some(info) if info.confidence() >= 0.1 => {
+                let detected = info.lang().code();
+                iso639_3_codes.contains(&detected)
+            }
+            _ => false,
+        }
+    }
+
     /// Quick check for Latin characters
     pub fn is_latin(&self, text: &str) -> bool {
         let sample: String = text

@@ -25,7 +25,7 @@ pub use script::Script;
 pub use strategy::{QuickDetector, SampledDetector};
 
 use crate::parser::filtering::traits::Filter;
-use tracing::debug;
+use tracing::{debug, warn};
 
 /// Language filter for source language validation
 pub struct LanguageFilter {
@@ -80,6 +80,30 @@ impl LanguageFilter {
             }
             "JA" => self.quick_detector.has_japanese(text) && !self.quick_detector.is_latin(text),
             "KO" => self.quick_detector.has_korean(text) && !self.quick_detector.is_latin(text),
+            "RU" | "UK" | "BG" => {
+                // Cyrillic-script targets: text containing Cyrillic that is
+                // not Latin-dominant is already translated; mixed texts are
+                // left queued for translation.
+                self.quick_detector.has_cyrillic(text) && !self.quick_detector.is_latin(text)
+            }
+            "DE" | "FR" | "ES" | "IT" | "PT" => {
+                // Latin-script targets: script alone cannot separate e.g.
+                // German from English, so only skip when whatlang confidently
+                // identifies the language itself (ISO 639-3 codes). Short
+                // pure-ASCII fragments keep the historical behavior of being
+                // queued for translation (see QuickDetector::is_one_of_languages).
+                if !self.quick_detector.is_latin(text) || self.quick_detector.has_cjk(text) {
+                    return false;
+                }
+                let iso_codes: &[&str] = match target.as_str() {
+                    "DE" => &["deu"],
+                    "FR" => &["fra"],
+                    "ES" => &["spa"],
+                    "IT" => &["ita"],
+                    _ => &["por"],
+                };
+                self.quick_detector.is_one_of_languages(text, iso_codes)
+            }
             _ => false,
         }
     }
@@ -156,7 +180,17 @@ impl LanguageFilter {
                         return true;
                     }
                 }
-                _ => return true,
+                _ => {
+                    // Unknown codes should have been rejected by config
+                    // validation (`TranslateConfig::validate_lang`); keep the
+                    // pass-through as a runtime safety net but log it so typos
+                    // are visible instead of silently widening the filter.
+                    warn!(
+                        language = %lang,
+                        "unknown source language code; treating as pass-through"
+                    );
+                    return true;
+                }
             }
         }
 
@@ -372,5 +406,28 @@ mod tests {
         // Genuine English sentences of similar shape stay skipped
         assert!(!filter.should_translate("The cat sits on the mat"));
         assert!(!filter.should_translate("The train leaves at eight"));
+    }
+
+    #[test]
+    fn test_auto_mode_skip_cyrillic_target() {
+        // Already-translated Russian text must not be re-translated when the
+        // target is Russian; English/Chinese text stays queued.
+        let filter = create_filter(vec!["AUTO"], "RU");
+
+        assert!(!filter.should_translate("Привет мир"));
+        assert!(filter.should_translate("Hello World"));
+        assert!(filter.should_translate("你好世界"));
+    }
+
+    #[test]
+    fn test_auto_mode_skip_german_target() {
+        // Confident German text is skipped for a German target; English
+        // sentences of similar shape stay queued (whatlang separates them).
+        let filter = create_filter(vec!["AUTO"], "DE");
+
+        assert!(!filter.should_translate("Der Zug fährt um acht Uhr"));
+        assert!(filter.should_translate("The cat sits on the mat"));
+        // Low-confidence short ASCII fragments keep the historical behavior.
+        assert!(filter.should_translate("ok"));
     }
 }

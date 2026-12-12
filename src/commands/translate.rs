@@ -53,11 +53,24 @@ impl Command for TranslateArgs {
         let mut global_config = global_config.clone();
 
         if let Some(lang) = &self.target_lang {
-            project_config.translate.target_lang = lang.clone();
+            let normalized = lang.trim().to_lowercase();
+            project_config.translate.target_lang = normalized;
         }
         if let Some(langs) = &self.source_langs {
-            project_config.translate.source_langs =
-                langs.split(',').map(|s| s.trim().to_string()).collect();
+            project_config.translate.source_langs = langs
+                .split(',')
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
+        // CLI overrides bypass the loader's validation (which normalizes and
+        // validates the on-disk config), so re-validate the language settings
+        // here. This keeps `--target-lang AUTO` or a typo'd source code from
+        // degrading into runtime misbehavior, and keeps CLI casing consistent
+        // with the config-file path so both produce the same config_hash
+        // (cache entries stay shared across equivalent invocations).
+        if let Err(e) = project_config.translate.validate_lang() {
+            return Err(TranslateError::Config(e));
         }
         if let Some(prov) = &self.provider {
             let provider = prov.parse().map_err(TranslateError::InvalidArgument)?;

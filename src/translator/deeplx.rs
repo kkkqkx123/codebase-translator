@@ -9,7 +9,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::core::error::{Result, TranslateError};
 use crate::reporter::Reporter;
-use crate::translator::common::{DeepLXConfig, TranslateResponse};
+use crate::translator::common::{normalize_lang_deeplx, DeepLXConfig, TranslateResponse};
 use crate::translator::Translator;
 
 const DEFAULT_API_URL: &str = "https://api.deeplx.org";
@@ -119,8 +119,11 @@ impl DeepLXTranslator {
 
         let req_body = DeepLXRequest {
             text: text.to_string(),
-            source_lang: source_lang.to_string(),
-            target_lang: target_lang.to_string(),
+            // DeepL expects uppercase codes; `auto`/empty is mapped to an
+            // empty string which the request struct omits, letting the
+            // server auto-detect instead of receiving an invalid source.
+            source_lang: normalize_lang_deeplx(source_lang),
+            target_lang: normalize_lang_deeplx(target_lang),
         };
 
         let api_url = if let Some(ref api_key) = self.config.api_key {

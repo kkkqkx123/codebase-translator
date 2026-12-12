@@ -12,7 +12,7 @@ use tracing::{debug, error, info, warn};
 use crate::config::LLMProviderConfig;
 use crate::core::error::{Result, TranslateError};
 use crate::reporter::Reporter;
-use crate::translator::common::TranslateResponse;
+use crate::translator::common::{is_auto_lang, language_display_name, TranslateResponse};
 use crate::translator::Translator;
 
 // ============================================================================
@@ -738,10 +738,18 @@ Rules:
                 .replace("{text}", text);
         }
 
-        let source_instruction = if source_lang == "AUTO" {
-            "Auto-detect the source language and translate".to_string()
+        // Use language names in prompts: models follow "translate to
+        // Simplified Chinese" far more reliably than bare ISO codes like
+        // "zh". Custom templates keep the raw codes via the placeholders.
+        let target_name = language_display_name(target_lang);
+        let source_instruction = if is_auto_lang(source_lang) {
+            // The target language MUST be present here: without it the model
+            // has no idea what language to translate into (regression fixed:
+            // this branch previously dropped target_lang entirely).
+            format!("Auto-detect the source language and translate to {target_name}")
         } else {
-            format!("Translate from {} to {}", source_lang, target_lang)
+            let source_name = language_display_name(source_lang);
+            format!("Translate from {source_name} to {target_name}")
         };
 
         format!("{}:\n\n{}", source_instruction, text)
@@ -1327,7 +1335,33 @@ mod tests {
         let prompt = provider.build_user_prompt("Hello world", "AUTO", "zh");
 
         assert!(prompt.contains("Auto-detect"));
+        // Regression: the AUTO branch must still state the target language,
+        // otherwise the model cannot know what to translate into.
+        assert!(prompt.contains("Simplified Chinese"));
         assert!(prompt.contains("Hello world"));
+    }
+
+    #[test]
+    fn test_build_user_prompt_auto_lowercase() {
+        // The workflow sends source_lang as lowercase "auto" (see
+        // file_processor); it must hit the AUTO branch too, not render as
+        // "Translate from auto to ...".
+        let config = LLMProviderConfig {
+            id: "test".to_string(),
+            name: "Test".to_string(),
+            base_url: "https://api.example.com".to_string(),
+            api_keys: vec!["key".to_string()],
+            model: "gpt-4".to_string(),
+            custom_system_prompt: None,
+            custom_user_prompt: None,
+            ..Default::default()
+        };
+
+        let provider = LLMProvider::new(&config).expect("Failed to create provider");
+        let prompt = provider.build_user_prompt("Hello", "auto", "en");
+
+        assert!(prompt.contains("Auto-detect"), "got: {}", prompt);
+        assert!(prompt.contains("English"), "got: {}", prompt);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::core::error::{Result, TranslateError};
 use crate::reporter::Reporter;
-use crate::translator::common::{TencentConfig, TranslateResponse};
+use crate::translator::common::{normalize_lang_tencent, TencentConfig, TranslateResponse};
 use crate::translator::Translator;
 
 const DEFAULT_API_HOST: &str = "tmt.tencentcloudapi.com";
@@ -253,8 +253,9 @@ impl TencentTranslator {
 
         let req_body = TencentTranslateRequest {
             source_text: text.to_string(),
-            source: source_lang.to_string(),
-            target: target_lang.to_string(),
+            // Tencent expects lowercase codes ("auto" for auto-detection).
+            source: normalize_lang_tencent(source_lang),
+            target: normalize_lang_tencent(target_lang),
             project_id: self.config.project_id,
             untranslated_text: if self.config.untranslated_text.is_empty() {
                 None

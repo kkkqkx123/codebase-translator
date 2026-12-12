@@ -18,6 +18,106 @@ pub fn tokens_to_chars(tokens: usize) -> usize {
     ((tokens as f64) * TOKEN_TO_CHAR_RATIO).floor() as usize
 }
 
+// ---------------------------------------------------------------------------
+// Language code utilities
+//
+// Single source of truth for language-code handling across config validation
+// (`config::project`) and the provider-side mappings below. All checks are
+// case-insensitive; the pipeline stores codes in lowercase after
+// `TranslateConfig::normalize`, but CLI values historically arrived in any
+// casing, so every helper tolerates both.
+// ---------------------------------------------------------------------------
+
+/// Check whether the code is a supported `target_lang` (case-insensitive).
+///
+/// These are the languages every provider (DeepLX, Tencent, LLM) accepts,
+/// matching the list documented in README ("翻译语言").
+pub fn is_supported_target_lang(code: &str) -> bool {
+    matches!(
+        code.trim().to_ascii_uppercase().as_str(),
+        "EN" | "ZH" | "JA" | "KO" | "DE" | "FR" | "ES" | "IT" | "PT" | "RU"
+    )
+}
+
+/// Check whether the code is recognized as a source language (case-insensitive).
+///
+/// Superset of [`is_supported_target_lang`]: source codes only participate in
+/// local script filtering, so region/script variants (`en-us`, `zh-tw`,
+/// `hans`, ...) and filter-only codes (`uk`, `bg`, `ar`) are accepted too.
+pub fn is_known_source_lang(code: &str) -> bool {
+    matches!(
+        code.trim().to_ascii_uppercase().as_str(),
+        "AUTO"
+            | "EN" | "EN-US" | "EN-GB"
+            | "ZH" | "ZH-CN" | "ZH-TW" | "HANS" | "HANT"
+            | "JA" | "KO"
+            | "DE" | "FR" | "ES" | "IT" | "PT" | "RU"
+            | "UK" | "BG" | "AR"
+    )
+}
+
+/// Check whether the code is usable for `filter.extract_languages`
+/// (case-insensitive).
+///
+/// Language-only extraction supports script-level checks only (see
+/// `LanguageOnlyFilter`), so Latin-language codes such as `de`/`fr` are NOT
+/// accepted: they would silently match every text and disable the filter.
+pub fn is_known_extract_lang(code: &str) -> bool {
+    matches!(
+        code.trim().to_ascii_uppercase().as_str(),
+        "EN" | "EN-US" | "EN-GB"
+            | "ZH" | "ZH-CN" | "ZH-TW" | "HANS" | "HANT"
+            | "JA" | "KO" | "AR" | "RU" | "UK" | "BG"
+    )
+}
+
+/// Case-insensitive AUTO check for language codes.
+pub fn is_auto_lang(code: &str) -> bool {
+    code.trim().eq_ignore_ascii_case("auto")
+}
+
+/// Normalize a language code for DeepLX: uppercase (`zh` → `ZH`).
+///
+/// `auto`/empty becomes an empty string so the request omits `source_lang`
+/// entirely (the request struct skips empty fields) and the server performs
+/// auto-detection — upstream DeepL rejects an explicit `AUTO` source code.
+pub fn normalize_lang_deeplx(code: &str) -> String {
+    let trimmed = code.trim();
+    if trimmed.is_empty() || is_auto_lang(trimmed) {
+        String::new()
+    } else {
+        trimmed.to_ascii_uppercase()
+    }
+}
+
+/// Normalize a language code for Tencent Cloud: lowercase (`AUTO` → `auto`).
+pub fn normalize_lang_tencent(code: &str) -> String {
+    code.trim().to_ascii_lowercase()
+}
+
+/// English display name for a language code, used in LLM prompts where a
+/// language name is followed far more reliably than a bare ISO code.
+/// Unknown codes are returned uppercased so custom codes still render.
+pub fn language_display_name(code: &str) -> String {
+    match code.trim().to_ascii_uppercase().as_str() {
+        "EN" | "EN-US" | "EN-GB" => "English".to_string(),
+        "ZH" | "ZH-CN" | "HANS" => "Simplified Chinese".to_string(),
+        "ZH-TW" | "HANT" => "Traditional Chinese".to_string(),
+        "JA" => "Japanese".to_string(),
+        "KO" => "Korean".to_string(),
+        "DE" => "German".to_string(),
+        "FR" => "French".to_string(),
+        "ES" => "Spanish".to_string(),
+        "IT" => "Italian".to_string(),
+        "PT" => "Portuguese".to_string(),
+        "RU" => "Russian".to_string(),
+        "UK" => "Ukrainian".to_string(),
+        "BG" => "Bulgarian".to_string(),
+        "AR" => "Arabic".to_string(),
+        other => other.to_string(),
+    }
+}
+
 /// Translation request
 #[derive(Debug, Clone)]
 pub struct TranslateRequest {
