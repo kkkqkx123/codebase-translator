@@ -154,9 +154,11 @@ string_literals = false       # 是否提取字符串字面量
 # 自定义正则模式（简单）
 # 用于简单的单步正则匹配，提取特定模式的文本
 # 这些模式会与状态机模式一起应用到所有符合扩展名条件的文件
+# 注意：regex 的合法性会在启动时校验，非法正则直接报错退出（fail-fast）
 [[extraction.custom_patterns]]
 name = "todo_pattern"
 file_extensions = ["js", "ts", "py", "rs", "go"]  # 适用的文件扩展名，空表示所有文件
+# category 仅用于 verify 命令输出的分类统计与过滤（--category），不影响提取范围
 category = "other"  # error_handling, output, variables, properties, other
 regex = 'TODO:\s*(.+)'
 group = 1  # 捕获组索引

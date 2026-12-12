@@ -26,7 +26,8 @@
 | `tencent.endpoint` | ✅ | `translator/tencent.rs` 作为 API host 与签名 host |
 | `extraction.comments` / `doc_strings` / `string_literals` | ✅ | `parser/coordinator.rs` |
 | `extraction.markdown_text` / `html_tag_text` / `config_values` / `doc_format_text` | ✅ | `parser/coordinator.rs`（已纳入配置哈希，改动会失效缓存） |
-| `extraction.custom_patterns` / `state_machine_patterns` | ✅ | `parser/coordinator.rs`（已纳入配置哈希） |
+| `extraction.custom_patterns` / `state_machine_patterns` | ✅ | `parser/coordinator.rs`（已纳入配置哈希）；正则合法性由 `validate` 校验，非法正则启动即报错（fail-fast），不会运行时静默跳过 |
+| `extraction.*.category` | ✅（仅分类标签） | 仅用于 `verify` 输出的分类统计与 `--category` 过滤，**不影响提取范围**（`commands/verify/*`） |
 | `logging.*`（项目覆盖全局） | ✅ | `config/loader.rs`，使用 `LoggingConfigPatch` 显式覆盖 |
 
 ## 二、配置来源与优先级

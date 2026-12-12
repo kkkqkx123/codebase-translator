@@ -132,6 +132,51 @@ impl ProjectConfig {
         )?;
         check_regexes("filter.code_patterns", &self.filter.code_patterns)?;
 
+        // Validate regexes in user-defined extraction patterns so that a typo
+        // fails fast at startup instead of being silently skipped during
+        // parsing (the coordinator drops matchers whose regex fails to
+        // compile).
+        for pattern in &self.extraction.custom_patterns {
+            if let Err(e) = regex::Regex::new(&pattern.regex) {
+                return Err(format!(
+                    "invalid regex in extraction.custom_patterns '{}' (name: '{}'): {}",
+                    pattern.regex, pattern.name, e
+                ));
+            }
+        }
+
+        let check_sm_regex = |sm_name: &str, field: &str, p: &str| -> Result<(), String> {
+            regex::Regex::new(p)
+                .map(|_| ())
+                .map_err(|e| {
+                    format!(
+                        "invalid regex in extraction.state_machine_patterns '{}' (name: '{}'): {}",
+                        field, sm_name, e
+                    )
+                })
+        };
+        for sm in &self.extraction.state_machine_patterns {
+            if let ExtractionRule::Regex {
+                pattern: rule_pattern,
+                ..
+            } = &sm.extraction_rule
+            {
+                check_sm_regex(&sm.name, "extraction_rule.regex", rule_pattern)?;
+            }
+            for state in &sm.states {
+                check_sm_regex(&sm.name, &format!("states[{}].regex", state.name), &state.regex)?;
+                for transition in &state.transitions {
+                    if let Some(condition) = &transition.condition {
+                        check_sm_regex(
+                            &sm.name,
+                            &format!("states[{}].transitions", state.name),
+                            condition,
+                        )?;
+                    }
+                }
+            }
+        }
+
         debug!("Project configuration validated successfully");
         Ok(())
     }
@@ -739,141 +784,12 @@ pub enum StringLiteralCategory {
     Other,
 }
 
-/// Get default patterns for a category by language
-pub fn get_default_patterns_for_language(lang: &str, category: &str) -> Vec<String> {
-    match category {
-        "error_handling" => match lang {
-            "javascript" | "typescript" | "jsx" | "tsx" => vec![
-                "Error".to_string(),
-                "TypeError".to_string(),
-                "ReferenceError".to_string(),
-                "SyntaxError".to_string(),
-                "RangeError".to_string(),
-                "URIError".to_string(),
-                "EvalError".to_string(),
-                "AggregateError".to_string(),
-            ],
-            "python" => vec![
-                "Exception".to_string(),
-                "ValueError".to_string(),
-                "TypeError".to_string(),
-                "KeyError".to_string(),
-                "IndexError".to_string(),
-                "RuntimeError".to_string(),
-                "AssertionError".to_string(),
-                "NotImplementedError".to_string(),
-            ],
-            "rust" => vec![
-                "panic".to_string(),
-                "todo".to_string(),
-                "unimplemented".to_string(),
-                "unreachable".to_string(),
-                "assert".to_string(),
-                "assert_eq".to_string(),
-                "assert_ne".to_string(),
-            ],
-            "go" => vec![
-                "errors.New".to_string(),
-                "fmt.Errorf".to_string(),
-                "panic".to_string(),
-            ],
-            "java" => vec![
-                "IllegalArgumentException".to_string(),
-                "IllegalStateException".to_string(),
-                "NullPointerException".to_string(),
-                "RuntimeException".to_string(),
-                "Exception".to_string(),
-            ],
-            "csharp" => vec![
-                "ArgumentException".to_string(),
-                "InvalidOperationException".to_string(),
-                "NullReferenceException".to_string(),
-                "Exception".to_string(),
-            ],
-            _ => Vec::new(),
-        },
-        "output" => match lang {
-            "javascript" | "typescript" | "jsx" | "tsx" => vec![
-                "console.log".to_string(),
-                "console.error".to_string(),
-                "console.warn".to_string(),
-                "console.info".to_string(),
-                "console.debug".to_string(),
-                "console.trace".to_string(),
-                "console.dir".to_string(),
-            ],
-            "python" => vec![
-                "print".to_string(),
-                "logging.debug".to_string(),
-                "logging.info".to_string(),
-                "logging.warning".to_string(),
-                "logging.error".to_string(),
-                "logging.critical".to_string(),
-                "logging.exception".to_string(),
-            ],
-            "rust" => vec![
-                "println".to_string(),
-                "eprintln".to_string(),
-                "print".to_string(),
-                "eprint".to_string(),
-                "dbg".to_string(),
-            ],
-            "go" => vec![
-                "fmt.Println".to_string(),
-                "fmt.Printf".to_string(),
-                "fmt.Print".to_string(),
-                "fmt.Fprintf".to_string(),
-                "fmt.Fprintln".to_string(),
-                "log.Println".to_string(),
-                "log.Printf".to_string(),
-                "log.Print".to_string(),
-            ],
-            "java" => vec![
-                "System.out.println".to_string(),
-                "System.out.print".to_string(),
-                "System.err.println".to_string(),
-                "System.err.print".to_string(),
-                "Logger.getLogger".to_string(),
-            ],
-            "csharp" => vec![
-                "Console.WriteLine".to_string(),
-                "Console.Write".to_string(),
-                "Console.Error.WriteLine".to_string(),
-                "Console.Error.Write".to_string(),
-                "Debug.WriteLine".to_string(),
-            ],
-            _ => Vec::new(),
-        },
-        _ => Vec::new(),
-    }
-}
-
-/// Default variable name patterns
-pub fn default_variable_patterns() -> Vec<String> {
-    vec![
-        ".*Message$".to_string(),
-        ".*Text$".to_string(),
-        ".*Title$".to_string(),
-        ".*Label$".to_string(),
-        ".*Hint$".to_string(),
-        ".*Placeholder$".to_string(),
-    ]
-}
-
-/// Default property name patterns
-pub fn default_property_patterns() -> Vec<String> {
-    vec![
-        "message".to_string(),
-        "title".to_string(),
-        "description".to_string(),
-        "text".to_string(),
-        "content".to_string(),
-        "label".to_string(),
-        "placeholder".to_string(),
-        "tooltip".to_string(),
-        "hint".to_string(),
-    ]
-}
+// Note: Built-in error-message / log-message / variable / property pattern
+// tables were removed as dead code (no callers). Implementing built-in
+// patterns would change default extraction behaviour and is tracked as a
+// follow-up item in docs/plan/pattern-coverage-improvement.md; users should
+// use `extraction.custom_patterns` / `extraction.state_machine_patterns`
+// until then.
 
 #[cfg(test)]
 mod tests {
@@ -998,6 +914,123 @@ mod tests {
         config.filter.exclude_patterns = vec!["(".to_string()];
         let err = config.validate().unwrap_err();
         assert!(err.contains("invalid regex"), "got: {}", err);
+    }
+
+    #[test]
+    fn test_validate_rejects_invalid_custom_pattern_regex() {
+        let mut config = ProjectConfig::default();
+        config.extraction.custom_patterns.push(CustomRegexPattern {
+            name: "bad_pattern".to_string(),
+            file_extensions: vec![],
+            category: StringLiteralCategory::default(),
+            regex: "(".to_string(),
+            group: 0,
+        });
+        let err = config.validate().unwrap_err();
+        assert!(
+            err.contains("extraction.custom_patterns") && err.contains("bad_pattern"),
+            "got: {}",
+            err
+        );
+    }
+
+    #[test]
+    fn test_validate_accepts_valid_custom_patterns() {
+        let mut config = ProjectConfig::default();
+        config.extraction.custom_patterns.push(CustomRegexPattern {
+            name: "todo".to_string(),
+            file_extensions: vec![],
+            category: StringLiteralCategory::default(),
+            regex: r"TODO:\s*(.+)".to_string(),
+            group: 1,
+        });
+        config
+            .extraction
+            .state_machine_patterns
+            .push(StateMachinePattern {
+                name: "i18n".to_string(),
+                file_extensions: vec![],
+                category: StringLiteralCategory::default(),
+                extraction_rule: ExtractionRule::Regex {
+                    pattern: r"Error:\s*(.+)".to_string(),
+                    group: 1,
+                },
+                initial_state: "start".to_string(),
+                accepting_states: vec!["extract".to_string()],
+                states: vec![PatternState {
+                    name: "start".to_string(),
+                    regex: r"t\s*\(".to_string(),
+                    capture_group: None,
+                    transitions: vec![StateTransition {
+                        target: "extract".to_string(),
+                        condition: None,
+                    }],
+                    is_final: false,
+                }],
+            });
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn test_validate_rejects_invalid_state_machine_regex() {
+        let mut config = ProjectConfig::default();
+        config
+            .extraction
+            .state_machine_patterns
+            .push(StateMachinePattern {
+                name: "bad_sm".to_string(),
+                file_extensions: vec![],
+                category: StringLiteralCategory::default(),
+                extraction_rule: ExtractionRule::default(),
+                initial_state: "start".to_string(),
+                accepting_states: vec!["extract".to_string()],
+                states: vec![PatternState {
+                    name: "start".to_string(),
+                    regex: "[".to_string(),
+                    capture_group: None,
+                    transitions: vec![StateTransition {
+                        target: "extract".to_string(),
+                        condition: Some("(".to_string()),
+                    }],
+                    is_final: true,
+                }],
+            });
+        let err = config.validate().unwrap_err();
+        assert!(
+            err.contains("extraction.state_machine_patterns") && err.contains("bad_sm"),
+            "got: {}",
+            err
+        );
+
+        // Condition regexes are validated too (state regex is valid here).
+        let mut config = ProjectConfig::default();
+        config
+            .extraction
+            .state_machine_patterns
+            .push(StateMachinePattern {
+                name: "bad_condition".to_string(),
+                file_extensions: vec![],
+                category: StringLiteralCategory::default(),
+                extraction_rule: ExtractionRule::default(),
+                initial_state: "start".to_string(),
+                accepting_states: vec!["extract".to_string()],
+                states: vec![PatternState {
+                    name: "start".to_string(),
+                    regex: "ok".to_string(),
+                    capture_group: None,
+                    transitions: vec![StateTransition {
+                        target: "extract".to_string(),
+                        condition: Some("+".to_string()),
+                    }],
+                    is_final: true,
+                }],
+            });
+        let err = config.validate().unwrap_err();
+        assert!(
+            err.contains("states[start].transitions"),
+            "got: {}",
+            err
+        );
     }
 
     #[test]
