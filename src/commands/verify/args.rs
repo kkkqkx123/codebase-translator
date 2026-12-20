@@ -1,12 +1,11 @@
 use clap::Parser;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::{
     commands::Command,
     config::{global::GlobalConfig, project::ProjectConfig},
     core::error::{Result, TranslateError},
     core::reader::read_text_file,
-    parser::ParserCoordinator,
     scanner::r#trait::{ScanOptions, Scanner},
     scanner::FSScanner,
 };
@@ -14,7 +13,6 @@ use crate::{
 use super::{
     FilterOptions, MatchCollector, MatchFilter, OutputFormat, OutputFormatter, StatisticsGenerator,
 };
-use crate::parser::ParserConfig;
 
 #[derive(Parser, Debug)]
 pub struct VerifyArgs {
@@ -108,10 +106,11 @@ impl Command for VerifyArgs {
         info!(files_found = total_files, "Scanned files");
 
         debug!("Creating parser for verification");
-        // Use the same filter logic as actual translation to ensure verify
-        // accurately reflects what will be translated
-        let parser =
-            ParserCoordinator::from_project_config(ParserConfig::default(), project_config)?;
+        // Use the exact same parser construction as the translate pipeline
+        // (ParserFactory::create honors [extraction] switches and the filter
+        // length bounds) to ensure verify accurately reflects what will be
+        // translated.
+        let parser = crate::parser::ParserFactory::create(project_config)?;
 
         let mut all_matches = Vec::new();
 
@@ -122,6 +121,48 @@ impl Command for VerifyArgs {
                 progress = format!("{}/{}", index + 1, total_files),
                 "Processing file"
             );
+
+            // Mirror the translate pipeline's skip rules (workflow/file_processor.rs)
+            // so verify agrees with what translation would actually process and
+            // never aborts on oversized or binary files:
+            let max_file_size = project_config.limits.max_file_size;
+            if max_file_size > 0 {
+                let file_size = std::fs::metadata(&entry.path)
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                if file_size > max_file_size {
+                    info!(
+                        file = %entry.path.display(),
+                        file_size = file_size,
+                        max_file_size = max_file_size,
+                        "Skipping file larger than limits.max_file_size"
+                    );
+                    continue;
+                }
+            }
+
+            let content_bytes = match std::fs::read(&entry.path) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    warn!(
+                        file = %entry.path.display(),
+                        error = %e,
+                        "Failed to read file, skipping"
+                    );
+                    continue;
+                }
+            };
+
+            // Binary files are skipped by the translate pipeline before
+            // decoding; do the same here instead of failing the whole run.
+            if crate::core::binary::is_likely_binary(&content_bytes) {
+                debug!(
+                    file = %entry.path.display(),
+                    "Skipping binary file detected by content sniffing"
+                );
+                continue;
+            }
+
             let file = read_text_file(&entry.path)?;
             let content = file.content_string().map_err(|e| {
                 TranslateError::Parse(format!(

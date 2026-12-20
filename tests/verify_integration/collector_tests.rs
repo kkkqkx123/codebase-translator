@@ -77,7 +77,7 @@ fn test_collector_basic_comment() {
     assert_eq!(matches[0].pattern_name, "comment");
     assert_eq!(matches[0].pattern_type, PatternType::Builtin);
     assert_eq!(matches[0].extracted_text, "This is a comment");
-    assert_eq!(matches[0].category, "other");
+    assert_eq!(matches[0].category, "comment");
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn test_collector_docstring() {
     assert_eq!(matches[0].pattern_name, "docstring");
     assert_eq!(matches[0].pattern_type, PatternType::Builtin);
     assert_eq!(matches[0].extracted_text, "This is a docstring");
-    assert_eq!(matches[0].category, "other");
+    assert_eq!(matches[0].category, "docstring");
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn test_collector_custom_regex_pattern() {
     assert_eq!(matches[0].pattern_name, "error_pattern");
     assert_eq!(matches[0].pattern_type, PatternType::CustomRegex);
     assert_eq!(matches[0].extracted_text, "File not found");
-    assert_eq!(matches[0].category, "string");
+    assert_eq!(matches[0].category, "error");
 }
 
 #[test]

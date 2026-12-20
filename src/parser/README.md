@@ -69,8 +69,8 @@ src/parser/
 - `extract_languages` 非空 → `LanguageOnlyFilter`：仅做语言字符匹配 +
   URL/占位符保护，跳过关键词与代码模式过滤（强制提取指定语言），
   但仍受长度闸门约束。
-- `verify_filter`：verify 命令使用，近乎放行以展示所有潜在匹配；
-  `verify` 输出会逐项标注"是否会被实际翻译"（F7 一致性视图）。
+- verify 命令复用与 translate 完全相同的 CompositeFilter（F7 一致性视图）；
+  `--all` 选项可展示被管线过滤掉的潜在匹配并逐项标注"是否会被实际翻译"。
 
 ## coordinator.rs — 编排
 

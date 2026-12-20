@@ -71,6 +71,20 @@ translator translate ./src --source-langs "zh,ja,ko" --target-lang en
 - Detailed translation report is saved to `.translator/report_{timestamp}.txt`
 - Cache is automatically updated for translated files
 
+**Dry run mode (`--dry-run`):**
+
+With `--dry-run` (or `preview_only = true` in `[writer]`), the translation still runs
+against the configured provider, but nothing is written to disk:
+
+- Target files are **not** modified; instead a preview is printed to stdout with an
+  `--- ORIGINAL ---` / `+++ TRANSLATED +++` diff per file plus per-block change details
+- The cache is **not** updated (dry runs leave no cache entries behind)
+- No report file is generated in the target directory
+
+Note: dry run is a "preview the translation" step — it still calls the translation
+API (API key required). To preview *what would be extracted* for free, use
+`translator verify` first (see the comparison under [verify](#verify)).
+
 ---
 
 ### init
@@ -210,12 +224,12 @@ translator verify [PATH] [OPTIONS]
 |--------|-------|-------------|---------|
 | `--pattern` | - | Filter by pattern name | All patterns |
 | `--extension` | - | Filter by file extension | All extensions |
-| `--category` | - | Filter by category (comment, docstring, error) | All categories |
+| `--category` | - | Filter by category (`comment`, `docstring`, `error`, `string`; `error` matches custom regex patterns from `[extraction.custom_patterns]`) | All categories |
 | `--search` | - | Search for specific text | No filter |
 | `--format` | `-F` | Output format (table, json, csv) | `table` |
 | `--output` | `-o` | Write results to file | Console output |
 | `--detailed` | `-d` | Show detailed match information (`--detailed=false` to disable) | `true` |
-| `--all` | `-a` | Show all potential matches, including filtered-out ones (annotated with TRANSLATE yes/no) | `false` |
+| `--all` | `-a` | Show all potential matches kept by the parser, including units the pipeline would filter out (annotated with TRANSLATE yes/no). Note: text rejected by the language filter at the extraction layer is never surfaced, so this mostly matters for format/custom-pattern matches | `false` |
 | `--show-stats` | - | Show statistics summary (`--show-stats=false` to disable) | `true` |
 
 **Examples:**
@@ -246,22 +260,49 @@ translator verify ./src --show-stats false
 translator verify ./src --category docstring
 ```
 
-**Output (table format):**
+**Output (table format, `--detailed=true` default):**
 
 ```
-File                    | Line | Type      | Pattern              | Content
-------------------------|------|-----------|----------------------|------------------------
-src/main.rs             | 12   | comment   | rust_line_comment    | This is a comment
-src/lib.rs              | 45   | docstring | rust_doc_comment     | Function documentation
-src/utils.rs            | 78   | error     | rust_error_macro     | Error message
+Pattern        | Type        | Category  | File        | Line | Extracted Text       | Raw Match            | Translate
+---------------|-------------|-----------|-------------|------|----------------------|----------------------|----------
+comment        | Builtin     | comment   | src/main.rs | 12   | This is a comment    | // This is a comment | yes
+docstring      | Builtin     | docstring | src/lib.rs  | 45   | Function documentation| /// Function doc…   | yes
+error_pattern  | CustomRegex | error     | src/utils.rs| 78   | File not found       | "File not found"     | yes
 
-Statistics:
-  Total files scanned: 3
-  Total matches found: 15
-  Comments: 8
-  Docstrings: 5
-  Errors: 2
+=== Summary ===
+Total files: 3
+Total matches: 15
+Will be translated: 15
+Skipped by filters: 0
+
+Patterns used:
+  - comment: 8
+  - docstring: 5
+  - error_pattern: 2
+
+By category:
+  - comment: 8
+  - docstring: 5
+  - error: 2
+
+By file type:
+  - rs: 15
 ```
+
+With `--all`, matches that the real translation pipeline would filter out are also
+shown and annotated with `Translate no`.
+
+**verify vs translate --dry-run:**
+
+| Aspect | `verify` | `translate --dry-run` |
+|--------|----------|----------------------|
+| Purpose | Shows which text blocks the extraction pipeline would extract (and which are filtered) | Shows the translated result (original/translation diff per file) |
+| API key / network | Not required | Required (real translation calls) |
+| Side effects | None (read-only scan) | No file writes, no cache updates, no report files |
+| Output | `table`/`json`/`csv`, `--output FILE` | stdout text (original/translation diff + change details) |
+| Best for | Zero-cost preview of extraction scope before spending API quota | Previewing translation quality after `verify` confirms the scope |
+
+Recommended workflow: `verify` → `translate --dry-run` → `translate`.
 
 ---
 
@@ -323,6 +364,84 @@ Cleaning backup files...
 Deleted 15 backup files
 
 Clean operation completed
+```
+
+---
+
+### detect
+
+Detect files containing the target language script (cjk / cyrillic / latin / arabic / hebrew / greek).
+This is a lightweight line-level probe: it does **not** go through the parser or content filters,
+so any line containing the target script is reported. Use it for a quick survey, then use
+`verify` for extraction-level semantics.
+
+**Usage:**
+```bash
+translator detect <PATH> [OPTIONS]
+```
+
+**Options:**
+
+| Option | Short | Description | Default |
+|--------|-------|-------------|---------|
+| `--language` | `-l` | Target script type (cjk, cyrillic, latin, arabic, hebrew, greek) | `cjk` |
+| `--output` | `-o` | Write the report to a file | Console output |
+| `--verbose` | - | Show per-line details | `false` |
+| `--include` | - | Include patterns (repeatable; falls back to project config) | From config |
+| `--exclude` | - | Exclude patterns (repeatable; falls back to project config) | From config |
+| `--respect-gitignore` | - | Respect `.gitignore` rules | `true` |
+
+**Examples:**
+
+```bash
+# Detect files containing CJK characters
+translator detect ./src
+
+# Detect Cyrillic with per-line details
+translator detect ./src --language cyrillic --verbose
+
+# Save the report to a file
+translator detect ./src --output report.txt
+```
+
+**Output:**
+
+```
+Detection summary:
+  files scanned: 12
+  files matched: 3
+
+Matched files:
+  src/main.py (5 matching lines)
+  docs/readme.md (42 matching lines)
+  ...
+```
+
+---
+
+### status
+
+Show translation service status and the currently effective provider.
+
+**Usage:**
+```bash
+translator status [OPTIONS]
+```
+
+**Options:**
+
+| Option | Short | Description | Default |
+|--------|-------|-------------|---------|
+| `--detailed` | - | Show per-provider details | `false` |
+
+**Examples:**
+
+```bash
+# Show current provider status
+translator status
+
+# Show details for every configured provider
+translator status --detailed
 ```
 
 ---

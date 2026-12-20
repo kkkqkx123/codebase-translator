@@ -292,13 +292,29 @@ impl<'a> FileProcessor<'a> {
             Ok(())
         };
 
+        // Dry run (preview_only) must stay side-effect free: files that are
+        // not going to be modified must not be committed to the cache as
+        // "translated". Skipping the cache write here keeps a dry run from
+        // leaving any entries behind (files that ARE previewed return early
+        // at the preview branch below, which never reaches the cache).
+        let save_cache_unless_preview = |hash: &str, mtime: i64| -> Result<()> {
+            if self.project_config.writer.preview_only {
+                debug!(
+                    file = %file_path.display(),
+                    "Preview mode: skipping cache entry for file without changes"
+                );
+                return Ok(());
+            }
+            save_cache(hash, mtime)
+        };
+
         if units.is_empty() {
             debug!("No translatable content found");
             if let Some(ref reporter) = self.reporter {
                 reporter.report_skipped(file_path);
             }
             // Save cache even for files with no translatable content
-            if let Err(e) = save_cache(&file_hash, modified_time) {
+            if let Err(e) = save_cache_unless_preview(&file_hash, modified_time) {
                 warn!(error = %e, "Failed to save cache entry");
             }
             return Ok(result);
@@ -314,7 +330,7 @@ impl<'a> FileProcessor<'a> {
                 reporter.report_skipped(file_path);
             }
             // Save cache even for files with no units to translate
-            if let Err(e) = save_cache(&file_hash, modified_time) {
+            if let Err(e) = save_cache_unless_preview(&file_hash, modified_time) {
                 warn!(error = %e, "Failed to save cache entry");
             }
             return Ok(result);
@@ -351,7 +367,7 @@ impl<'a> FileProcessor<'a> {
                 reporter.report_skipped(file_path);
             }
             // Save cache even for files with empty content
-            if let Err(e) = save_cache(&file_hash, modified_time) {
+            if let Err(e) = save_cache_unless_preview(&file_hash, modified_time) {
                 warn!(error = %e, "Failed to save cache entry");
             }
             return Ok(result);
@@ -452,7 +468,7 @@ impl<'a> FileProcessor<'a> {
 
         if !has_translations {
             debug!("No actual translations produced, skipping file write");
-            if let Err(e) = save_cache(&file_hash, modified_time) {
+            if let Err(e) = save_cache_unless_preview(&file_hash, modified_time) {
                 warn!(error = %e, "Failed to save cache entry");
             }
             return Ok(result);

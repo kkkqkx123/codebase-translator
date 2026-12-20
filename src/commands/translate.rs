@@ -97,6 +97,9 @@ impl Command for TranslateArgs {
         if self.dry_run {
             project_config.writer.preview_only = true;
         }
+        // `project_config` is moved into the workflow below; keep the preview
+        // flag around for the report/error handling afterwards.
+        let preview_only = project_config.writer.preview_only;
 
         info!(
             path = %self.path,
@@ -115,28 +118,46 @@ impl Command for TranslateArgs {
                 .with_reporter(reporter.clone());
         let result = workflow.execute()?;
 
-        // Save translation report to target project's .translator directory
+        // Save translation report to target project's .translator directory.
+        // Preview (dry run) mode must stay side-effect free, so the report
+        // file is only written for real translation runs; the preview itself
+        // has already been printed to stdout by the writer.
         let report_dir = PathBuf::from(&self.path).join(".translator");
-        match reporter.save_report_with_template(
-            &report_dir,
-            "report_{timestamp}.txt",
-            &result.stats,
-            ReportFormat::Text,
-        ) {
-            Ok(path) => {
-                info!(path = %path.display(), "Translation report saved");
-            }
-            Err(e) => {
-                info!(error = %e, "Failed to save translation report");
+        if preview_only {
+            info!(
+                path = %report_dir.display(),
+                "Preview mode: skipping report file generation"
+            );
+        } else {
+            match reporter.save_report_with_template(
+                &report_dir,
+                "report_{timestamp}.txt",
+                &result.stats,
+                ReportFormat::Text,
+            ) {
+                Ok(path) => {
+                    info!(path = %path.display(), "Translation report saved");
+                }
+                Err(e) => {
+                    info!(error = %e, "Failed to save translation report");
+                }
             }
         }
 
         if !result.success {
-            return Err(TranslateError::Translation(format!(
-                "{} file(s) failed during translation; see {}",
-                result.stats.failed_files,
-                report_dir.display()
-            )));
+            let message = if preview_only {
+                format!(
+                    "{} file(s) failed during translation preview",
+                    result.stats.failed_files
+                )
+            } else {
+                format!(
+                    "{} file(s) failed during translation; see {}",
+                    result.stats.failed_files,
+                    report_dir.display()
+                )
+            };
+            return Err(TranslateError::Translation(message));
         }
 
         Ok(())

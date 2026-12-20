@@ -104,10 +104,26 @@ impl MatchCollector {
         unit.pattern_type.unwrap_or(PatternType::Builtin)
     }
 
+    /// Classify a unit into a verify category.
+    ///
+    /// The mapping mirrors the extraction pipeline semantics so that the
+    /// documented `--category comment|docstring|error` filters actually match:
+    /// - `Comment` units -> `comment`
+    /// - `DocString` units -> `docstring`
+    /// - units produced by a custom regex pattern (`[extraction.custom_patterns]`,
+    ///   whose primary use case is error-message extraction) -> `error`
+    /// - every other string-literal unit -> `string`
     fn extract_category(unit: &TranslationUnit) -> String {
         match unit.node_type {
-            NodeType::StringLiteral => "string".to_string(),
-            _ => "other".to_string(),
+            NodeType::Comment => "comment".to_string(),
+            NodeType::DocString => "docstring".to_string(),
+            NodeType::StringLiteral => {
+                if unit.pattern_type == Some(PatternType::CustomRegex) {
+                    "error".to_string()
+                } else {
+                    "string".to_string()
+                }
+            }
         }
     }
 

@@ -142,7 +142,7 @@ translator verify [PATH] [OPTIONS]
 - `--format <FORMAT>`: 输出格式（table, json, csv）
 - `--output <FILE>`: 结果写入文件（默认 stdout）
 - `--detailed <BOOL>`: 显示详细匹配信息（默认 true，`--detailed=false` 关闭）
-- `--all, -a`: 显示所有潜在匹配（含被翻译管线过滤掉的项，并标注 TRANSLATE yes/no）
+- `--all, -a`: 显示解析器保留的全部潜在匹配（含将被管线过滤的项，标注 TRANSLATE yes/no；语言过滤器在提取层直接丢弃的项不会出现，故与默认输出通常一致）
 - `--show-stats <BOOL>`: 显示统计摘要（默认 true，`--show-stats=false` 关闭）
 
 ### clean

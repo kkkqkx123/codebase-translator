@@ -94,7 +94,7 @@ pub struct ParserCoordinator {
 **主要 API**：
 - `with_defaults(config)` / `from_project_config(config, project_config)`
 - `from_project_and_translator_config(...)`
-- `with_parser_config(config)` / `for_verification(project_config)`
+- `with_parser_config(config)`
 - `parse_file(&File) -> Result<Vec<TranslationUnit>>`
 - `parse_files_parallel(...)` / `can_parse(filename)` / `supported_extensions()`
 
