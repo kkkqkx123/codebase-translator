@@ -48,10 +48,19 @@ fn execute_cache_command(project_config: &ProjectConfig, detailed: bool) -> Resu
 
     if detailed {
         debug!("Retrieving detailed cache entries");
-        let entries = cache.list_entries()?;
-        quiet_print!("  Detailed entries:");
-        for entry in entries {
-            quiet_print!("    - {}: {}", entry.file_hash, entry.file_path);
+        let mut entries = cache.list_entries()?;
+        // Group by source file: consecutive entries for the same path read
+        // as one logical file (multiple hashes can exist after config
+        // changes), while hash-first ordering interleaves them.
+        entries.sort_by(|a, b| a.file_path.cmp(&b.file_path));
+        if entries.is_empty() {
+            quiet_print!("  Detailed entries: (no entries)");
+        } else {
+            quiet_print!("  Detailed entries:");
+            for entry in entries {
+                quiet_print!("    - {}", entry.file_path);
+                quiet_print!("      hash: {}", entry.file_hash);
+            }
         }
     }
 

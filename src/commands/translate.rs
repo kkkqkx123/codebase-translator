@@ -43,6 +43,16 @@ pub struct TranslateArgs {
 
     #[arg(long, help = "Show what would be changed without writing files")]
     pub dry_run: bool,
+
+    /// Translation report file format (written to `<path>/.translator/`)
+    #[arg(
+        long,
+        value_enum,
+        default_value = "text",
+        value_name = "FORMAT",
+        help = "Report file format"
+    )]
+    pub report_format: ReportFormat,
 }
 
 impl Command for TranslateArgs {
@@ -132,9 +142,9 @@ impl Command for TranslateArgs {
         } else {
             match reporter.save_report_with_template(
                 &report_dir,
-                "report_{timestamp}.txt",
+                "report_{timestamp}.{format}",
                 &result.stats,
-                ReportFormat::Text,
+                self.report_format,
             ) {
                 Ok(path) => {
                     saved_report_path = Some(path.clone());
@@ -150,11 +160,21 @@ impl Command for TranslateArgs {
         }
 
         if !result.success {
+            // Surface the first concrete failure next to the summary; without
+            // it the reason only exists in WARN logs (dry-run keeps no report
+            // file at all).
+            let first_failure = result.stats.errors.first().map(|e| {
+                format!("{}: {}", e.file_path, e.error)
+            });
             let message = if preview_only {
-                format!(
+                let mut message = format!(
                     "{} file(s) failed during translation preview",
                     result.stats.failed_files
-                )
+                );
+                if let Some(failure) = &first_failure {
+                    message.push_str(&format!("; first failure: {}", failure));
+                }
+                message
             } else {
                 // Point at the concrete report file when one was written;
                 // fall back to the report directory if saving failed.
@@ -162,12 +182,53 @@ impl Command for TranslateArgs {
                     .unwrap_or(report_dir)
                     .display()
                     .to_string();
-                format!(
+                let mut message = format!(
                     "{} file(s) failed during translation; see {}",
                     result.stats.failed_files, location
-                )
+                );
+                if let Some(failure) = &first_failure {
+                    message.push_str(&format!("\nFirst failure: {}", failure));
+                }
+                message
             };
             return Err(TranslateError::Translation(message));
+        }
+
+        // Terminal summary (success path only; failures are carried by the
+        // Error above). Successful runs otherwise print nothing on stdout
+        // (logs go to stderr/file and the full report only to
+        // `.translator/report_*.txt`), which makes a completed run look
+        // indistinguishable from a silent no-op on the terminal.
+        if preview_only {
+            if result.stats.total_units == 0 {
+                quiet_print!(
+                    "Preview: nothing to translate ({} file(s) scanned, 0 matching units; content may be filtered out or already in the target language)",
+                    result.stats.total_files
+                );
+            } else {
+                quiet_print!(
+                    "Preview complete: {} file(s) scanned, {} unit(s) would be translated, no files modified",
+                    result.stats.total_files, result.stats.translated_units
+                );
+            }
+        } else if result.stats.processed_files == 0 && result.stats.skipped_files > 0 {
+            quiet_print!(
+                "Nothing to translate: {} file(s) up to date (cache hits: {})",
+                result.stats.total_files, result.stats.cache_hit_count
+            );
+        } else {
+            quiet_print!(
+                "Translation complete: {} file(s) processed, {}/{} unit(s) translated, {} API call(s), cache {}/{} hit(s)",
+                result.stats.processed_files,
+                result.stats.translated_units,
+                result.stats.total_units,
+                result.stats.api_call_count,
+                result.stats.cache_hit_count,
+                result.stats.cache_hit_count + result.stats.cache_miss_count
+            );
+            if let Some(path) = &saved_report_path {
+                quiet_print!("Report: {}", path.display());
+            }
         }
 
         Ok(())

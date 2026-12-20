@@ -5,7 +5,7 @@ use tracing::{debug, info, warn};
 use crate::{
     cache::CacheFactory,
     config::{global::GlobalConfig, project::ProjectConfig},
-    core::error::Result,
+    core::error::{Result, TranslateError},
     result_message,
 };
 
@@ -47,11 +47,13 @@ fn execute_clean_command(project_config: &ProjectConfig, args: &CleanArgs) -> Re
     let clean_reports = args.reports || args.all;
 
     if !clean_cache && !clean_backup && !clean_reports {
-        // Usage hint: direct stderr write so it stays visible even in quiet
-        // mode, where warn-level events are filtered out by the log level.
-        eprintln!("No clean targets specified. Use --cache, --backup, --reports, or --all");
-        warn!("No clean targets specified. Use --cache, --backup, --reports, or --all");
-        return Ok(());
+        // Usage error: returning InvalidArgument makes main() exit with code
+        // 2, so scripts and CI can distinguish a misfired invocation from a
+        // runtime failure. A plain success would hide the no-op completely.
+        let message =
+            "No clean targets specified. Use --cache, --backup, --reports, or --all".to_string();
+        warn!("{}", message);
+        return Err(TranslateError::InvalidArgument(message));
     }
 
     info!(
@@ -154,6 +156,12 @@ fn clean_backup_files(
     debug!(backup_dir = %backup_dir.display(), "Backup directory");
 
     if !backup_dir.exists() {
+        // Surface the no-op to the user (the matching `--reports` branch does
+        // the same); a silent return made `clean --backup` look broken.
+        result_message(&format!(
+            "Backup directory does not exist: {} (nothing to clean)",
+            backup_dir.display()
+        ));
         info!("Backup directory does not exist: {}", backup_dir.display());
         return Ok(());
     }
@@ -524,7 +532,12 @@ mod tests {
         };
 
         let result = execute_clean_command(&project_config, &args);
-        assert!(result.is_ok());
+        // No targets selected is a usage error now (exit code 2 via main).
+        assert!(
+            matches!(result, Err(TranslateError::InvalidArgument(_))),
+            "expected InvalidArgument error, got: {:?}",
+            result
+        );
     }
 
     #[test]

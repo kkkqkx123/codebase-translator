@@ -246,6 +246,16 @@ impl TranslationWorkflow {
                         "Failed to process file, continuing"
                     );
                     result.stats.error_count += 1;
+                    // Record the failure itself, not just a count: the
+                    // terminal summary and the report file surface
+                    // per-file causes from this list. Previously only the
+                    // count was incremented, so "Errors (N)" sections were
+                    // empty and the summary could not name any cause.
+                    result.stats.errors.push(crate::reporter::stats::ErrorRecord {
+                        file_path: file_entry.path.display().to_string(),
+                        error: e.to_string(),
+                        time: chrono::Utc::now(),
+                    });
                     result.stats.failed_files += 1;
                     result.failed_files += 1;
                     result.success = false;

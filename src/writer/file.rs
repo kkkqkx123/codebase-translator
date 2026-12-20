@@ -216,8 +216,15 @@ impl FileWriter {
                         unit.start_pos.line,
                         unit.end_pos.line
                     );
-                    quiet_print!("  - {}", unit.content.replace('\n', "\n    "));
-                    quiet_print!("  + {}", translated.replace('\n', "\n    "));
+                    // Show the old/new sides line by line: folding multi-line
+                    // content into a single "- " line makes the minus and plus
+                    // blocks interleave once embedded newlines are re-indented.
+                    for line in unit.content.lines() {
+                        quiet_print!("  - {}", line);
+                    }
+                    for line in translated.lines() {
+                        quiet_print!("  + {}", line);
+                    }
                 }
             }
         }

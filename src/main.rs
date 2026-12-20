@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use codebase_translate::{
     commands::{cache, clean, detect, init, status, translate, validate, verify, Command},
     config::loader::ConfigLoader,
-    core::error::Result,
-    logger, set_quiet_mode,
+    core::error::{Result, TranslateError},
+    logger, set_log_mirror_enabled, set_quiet_mode,
 };
 
 /// Codebase Translate - Automatic code comment translator
@@ -68,7 +68,14 @@ enum Commands {
 fn main() {
     if let Err(e) = run() {
         eprintln!("Error: {}", e);
-        std::process::exit(1);
+        // Invalid CLI arguments are usage errors: exit 2 lets scripts and CI
+        // distinguish a bad invocation from a runtime failure (exit 1).
+        let exit_code = if matches!(e, TranslateError::InvalidArgument(_)) {
+            2
+        } else {
+            1
+        };
+        std::process::exit(exit_code);
     }
 }
 
@@ -117,6 +124,11 @@ fn run() -> Result<()> {
     // explicit target path place their logs next to the target project,
     // everything else uses the working directory.
     logger::init(&global_config.logging, project_search_root(&cli).as_deref())?;
+
+    // Mirror user-facing result messages into the tracing log only when the
+    // log stream is a file; with stderr/stdout logging the mirror would
+    // duplicate every message on the terminal.
+    set_log_mirror_enabled(global_config.logging.output == "file");
 
     match cli.command {
         Some(Commands::Translate(args)) => args.execute(&global_config, &project_config)?,

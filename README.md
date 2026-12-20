@@ -250,7 +250,8 @@ rate_limit = 0
 max_char_count = 5000
 split_max_chars = 1000
 
-# 日志配置（未配置 output 时默认 stderr，保证 stdout 只承载命令结果数据）
+# 日志配置（未配置 output 时默认 stderr，`translator init` 生成的默认值即 stderr，
+# 保证 stdout 只承载命令结果数据）
 [logging]
 level = "info"
 format = "pretty"

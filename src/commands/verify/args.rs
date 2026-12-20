@@ -180,8 +180,17 @@ impl Command for VerifyArgs {
                 .into_iter()
                 .filter(|u| self.all || u.should_translate)
                 .collect();
+            // Report paths relative to the scan root: JSON/CSV output embeds
+            // the path verbatim, and absolute paths leak the caller's
+            // filesystem layout. Fall back to the scanner's absolute path
+            // when relative_path is empty.
+            let report_path = if entry.relative_path.as_os_str().is_empty() {
+                entry.path.clone()
+            } else {
+                entry.relative_path.clone()
+            };
             let matches =
-                MatchCollector::collect_from_units(entry.path.clone(), units_to_verify, &content);
+                MatchCollector::collect_from_units(report_path, units_to_verify, &content);
             debug!(
                 file = %entry.path.display(),
                 matches = matches.len(),

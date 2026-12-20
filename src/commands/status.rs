@@ -68,10 +68,12 @@ fn show_status(
 fn show_deeplx_status(global_config: &GlobalConfig, detailed: bool) -> Result<()> {
     quiet_print!("=== DeepLX Provider ===");
     quiet_print!("  API URL: {}", global_config.deeplx.api_url);
-    quiet_print!("  Max Input Chars: Unlimited");
+    print_max_input_chars(global_config);
 
     if detailed {
-        quiet_print!("  Status: Active");
+        // No connectivity probe is performed here, so avoid claiming the
+        // provider is "Active" — this reflects configuration only.
+        quiet_print!("  Status: Configured (not verified)");
     }
     quiet_print!("");
 
@@ -145,7 +147,7 @@ fn show_llm_status(global_config: &GlobalConfig, detailed: bool) -> Result<()> {
 fn show_tencent_status(global_config: &GlobalConfig, detailed: bool) -> Result<()> {
     quiet_print!("=== Tencent Cloud Provider ===");
     quiet_print!("  Region: {}", global_config.tencent.region);
-    quiet_print!("  Max Input Chars: Unlimited");
+    print_max_input_chars(global_config);
 
     if detailed {
         quiet_print!(
@@ -156,9 +158,23 @@ fn show_tencent_status(global_config: &GlobalConfig, detailed: bool) -> Result<(
                 .as_deref()
                 .unwrap_or("Not configured")
         );
-        quiet_print!("  Status: Active");
+        quiet_print!("  Status: Configured (not verified)");
     }
     quiet_print!("");
 
     Ok(())
+}
+
+/// Report the effective per-request input size limit from the global
+/// `[rate_limits]` config. A `max_char_count` of 0 disables the global cap,
+/// but each provider still enforces its own documented limit.
+fn print_max_input_chars(global_config: &GlobalConfig) {
+    let cap = global_config.limits.max_char_count;
+    if cap > 0 {
+        quiet_print!("  Max Input Chars: {} (global cap)", cap);
+    } else {
+        quiet_print!(
+            "  Max Input Chars: Unlimited by global cap (provider-specific limits apply)"
+        );
+    }
 }

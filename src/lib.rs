@@ -10,6 +10,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Global quiet mode flag - when true, suppress non-essential terminal output
 static QUIET_MODE: AtomicBool = AtomicBool::new(false);
 
+/// Global flag controlling whether `result_message` mirrors user-facing
+/// messages into the tracing log.
+///
+/// The mirror only makes sense when the tracing output goes to a file: with
+/// `stderr`/`stdout` logging (the default) every message would appear twice
+/// on the terminal — once as plain text on stdout, once as an INFO event on
+/// the log stream.
+static LOG_MIRROR_ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Set whether `result_message` should also emit a mirrored `info` event
+pub fn set_log_mirror_enabled(enabled: bool) {
+    LOG_MIRROR_ENABLED.store(enabled, Ordering::SeqCst);
+}
+
+/// Check whether the log mirror is enabled
+pub fn is_log_mirror_enabled() -> bool {
+    LOG_MIRROR_ENABLED.load(Ordering::SeqCst)
+}
+
 /// Set the global quiet mode
 pub fn set_quiet_mode(quiet: bool) {
     QUIET_MODE.store(quiet, Ordering::SeqCst);
@@ -41,11 +60,13 @@ macro_rules! quiet_eprint {
 }
 
 /// Emit a user-facing result message: stdout (visible regardless of the
-/// logging output target) plus a mirrored `info` event so runs with
-/// `logging.output = "file"` keep a complete record in the log file.
+/// logging output target) plus a mirrored `info` event, but only when the
+/// tracing output goes to a file (see `set_log_mirror_enabled`).
 pub fn result_message(message: &str) {
     quiet_print!("{}", message);
-    tracing::info!("{}", message);
+    if is_log_mirror_enabled() {
+        tracing::info!("{}", message);
+    }
 }
 
 pub mod cache;

@@ -138,11 +138,17 @@ impl OutputFormatter {
     }
 
     fn format_json(matches: &[VerifyMatch], summary: &VerifySummary) -> Result<String> {
-        let output = serde_json::json!({
-            "summary": summary,
-            "matches": matches
-        });
-        serde_json::to_string_pretty(&output)
+        // Serialize through a struct instead of the `json!` macro: serde_json's
+        // default map sorts keys alphabetically, which reshuffled the fields.
+        // The struct keeps the table's reading order (matches first, summary
+        // last).
+        #[derive(serde::Serialize)]
+        struct VerifyReport<'a> {
+            matches: &'a [VerifyMatch],
+            summary: &'a VerifySummary,
+        }
+        let report = VerifyReport { matches, summary };
+        serde_json::to_string_pretty(&report)
             .map_err(|e| TranslateError::Parse(format!("Failed to serialize JSON: {}", e)))
     }
 

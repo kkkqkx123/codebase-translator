@@ -35,7 +35,10 @@ pub trait ReportGenerator: Send + Sync {
     ) -> Result<std::path::PathBuf, TranslateError> {
         std::fs::create_dir_all(dir).map_err(|e| TranslateError::Io(e.to_string()))?;
 
-        let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S");
+        // Use the local timezone for human-readable reports (filenames and
+        // Start/End fields): previously everything was UTC, which made a run
+        // at 22:00 local show up as 14:00.
+        let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
         let ext = match format {
             ReportFormat::Text => "txt",
             ReportFormat::Json => "json",
@@ -94,11 +97,16 @@ impl DefaultReportGenerator {
         report.push_str("Time:\n");
         report.push_str(&format!(
             "  Start:      {}\n",
-            stats.start_time.format("%Y-%m-%d %H:%M:%S")
+            stats
+                .start_time
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S")
         ));
         report.push_str(&format!(
             "  End:        {}\n",
-            end_time.format("%Y-%m-%d %H:%M:%S")
+            end_time
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S")
         ));
         report.push_str(&format!(
             "  Duration:   {:.3}s\n",

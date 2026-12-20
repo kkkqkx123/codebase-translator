@@ -108,6 +108,9 @@ impl Command for DetectArgs {
         match &self.output {
             Some(path) => {
                 std::fs::write(path, report_text)?;
+                // Confirm the save on stdout: with the report redirected to
+                // a file the terminal otherwise shows nothing at all.
+                quiet_print!("Report saved to: {}", path);
                 info!("Report saved to: {}", path);
             }
             None => {

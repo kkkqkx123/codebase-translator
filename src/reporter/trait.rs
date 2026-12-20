@@ -8,7 +8,7 @@ use crate::core::error::TranslateError;
 use crate::reporter::stats::TranslationStats;
 
 /// Report format
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum ReportFormat {
     Text,
     Json,
