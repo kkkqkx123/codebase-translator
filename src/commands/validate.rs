@@ -4,6 +4,7 @@ use tracing::{debug, info};
 use crate::{
     config::{global::GlobalConfig, project::ProjectConfig},
     core::error::{Result, TranslateError},
+    result_message,
     translator::resolve_provider_names,
 };
 
@@ -16,7 +17,7 @@ impl Command for ValidateArgs {
     fn execute(&self, global_config: &GlobalConfig, project_config: &ProjectConfig) -> Result<()> {
         info!("Validating configuration");
         validate_config(global_config, project_config)?;
-        info!("Configuration is valid");
+        result_message("Configuration is valid");
 
         Ok(())
     }
@@ -40,12 +41,15 @@ fn validate_config(global: &GlobalConfig, project: &ProjectConfig) -> Result<()>
 
     // Validate the providers that will actually be used at runtime.
     let providers = resolve_provider_names(global, project);
-    info!(providers = ?providers, "Effective providers");
+    result_message(&format!("Effective providers: {:?}", providers));
 
     for provider in &providers {
         match provider.to_lowercase().as_str() {
             "deeplx" => {
-                info!("Using DeepLX provider at: {}", global.deeplx.api_url);
+                result_message(&format!(
+                    "Using DeepLX provider at: {}",
+                    global.deeplx.api_url
+                ));
             }
             "llm" => {
                 if global.llm.providers.is_empty() {
@@ -53,10 +57,10 @@ fn validate_config(global: &GlobalConfig, project: &ProjectConfig) -> Result<()>
                         "No LLM providers configured".to_string(),
                     ));
                 }
-                info!(
-                    providers_count = global.llm.providers.len(),
-                    "Using LLM provider"
-                );
+                result_message(&format!(
+                    "Using LLM provider ({} providers)",
+                    global.llm.providers.len()
+                ));
             }
             "tencent" => {
                 if global.tencent.secret_id.is_none() || global.tencent.secret_key.is_none() {
@@ -64,7 +68,7 @@ fn validate_config(global: &GlobalConfig, project: &ProjectConfig) -> Result<()>
                         "Tencent Cloud requires secret_id and secret_key".to_string(),
                     ));
                 }
-                info!("Using Tencent Cloud provider");
+                result_message("Using Tencent Cloud provider");
             }
             other => {
                 return Err(TranslateError::Config(format!(

@@ -807,8 +807,12 @@ fn default_log_level() -> String {
     "info".to_string()
 }
 
+// Logs go to stderr by default so that stdout stays clean for command
+// payload data (cache stats, detect/verify reports, dry-run previews) and
+// remains safe to pipe/parse; on an interactive terminal both streams are
+// still visible.
 fn default_log_output() -> String {
-    "stdout".to_string()
+    "stderr".to_string()
 }
 
 fn default_log_format() -> String {

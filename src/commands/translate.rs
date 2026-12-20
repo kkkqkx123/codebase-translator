@@ -1,6 +1,6 @@
 use clap::Parser;
 use std::path::PathBuf;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::{
     config::{global::GlobalConfig, project::ProjectConfig},
@@ -123,6 +123,7 @@ impl Command for TranslateArgs {
         // file is only written for real translation runs; the preview itself
         // has already been printed to stdout by the writer.
         let report_dir = PathBuf::from(&self.path).join(".translator");
+        let mut saved_report_path: Option<PathBuf> = None;
         if preview_only {
             info!(
                 path = %report_dir.display(),
@@ -136,10 +137,14 @@ impl Command for TranslateArgs {
                 ReportFormat::Text,
             ) {
                 Ok(path) => {
+                    saved_report_path = Some(path.clone());
                     info!(path = %path.display(), "Translation report saved");
                 }
                 Err(e) => {
-                    info!(error = %e, "Failed to save translation report");
+                    // The report is the only record of per-file failures, so
+                    // a failed save must stay visible even under quiet/error
+                    // logging (info would be filtered out).
+                    warn!(error = %e, "Failed to save translation report");
                 }
             }
         }
@@ -151,10 +156,15 @@ impl Command for TranslateArgs {
                     result.stats.failed_files
                 )
             } else {
+                // Point at the concrete report file when one was written;
+                // fall back to the report directory if saving failed.
+                let location = saved_report_path
+                    .unwrap_or(report_dir)
+                    .display()
+                    .to_string();
                 format!(
                     "{} file(s) failed during translation; see {}",
-                    result.stats.failed_files,
-                    report_dir.display()
+                    result.stats.failed_files, location
                 )
             };
             return Err(TranslateError::Translation(message));

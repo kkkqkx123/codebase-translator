@@ -79,8 +79,8 @@ fn test_global_config_has_logging_field() {
         "Default log level should be info"
     );
     assert_eq!(
-        config.logging.output, "stdout",
-        "Default output should be stdout"
+        config.logging.output, "stderr",
+        "Default output should be stderr"
     );
     assert_eq!(
         config.logging.format, "pretty",

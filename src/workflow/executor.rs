@@ -182,6 +182,12 @@ impl TranslationWorkflow {
         )
         .with_deferred_cache();
 
+        // Progress is reported from inside the processing closure so the
+        // counter advances as files finish (real-time progress), instead of
+        // being replayed after the whole run completes.
+        let processed_count = std::sync::atomic::AtomicUsize::new(0);
+        let total_files = files.len();
+        let progress_reporter = self.reporter.clone();
         let process_entry = |file_entry: &FileEntry| {
             let modified_time = file_entry
                 .modified
@@ -189,10 +195,14 @@ impl TranslationWorkflow {
                 .unwrap_or_default()
                 .as_secs() as i64;
 
-            (
-                file_entry.clone(),
-                processor.process(&file_entry.path, modified_time),
-            )
+            let outcome = processor.process(&file_entry.path, modified_time);
+
+            let finished = processed_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            if let Some(ref reporter) = progress_reporter {
+                reporter.report_progress(finished, total_files);
+            }
+
+            (file_entry.clone(), outcome)
         };
 
         let concurrency = self
@@ -221,9 +231,8 @@ impl TranslationWorkflow {
                 "Processed file"
             );
 
-            if let Some(ref reporter) = self.reporter {
-                reporter.report_progress(idx + 1, files.len());
-            }
+            // Progress was already reported inside `process_entry` as each
+            // file finished; this loop only merges statistics.
 
             match outcome {
                 Ok(file_result) => {

@@ -1,5 +1,6 @@
 //! Structured logging with tracing
 
+use std::io::IsTerminal;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -289,11 +290,18 @@ pub fn init(config: &LoggingConfig, project_dir: Option<&Path>) -> Result<()> {
     validate_config(config)?;
 
     let level = parse_level(&config.level);
-    let filter = EnvFilter::new(format!("codebase_translate={}", level)).add_directive(
-        format!("translator={}", level).parse().map_err(|e| {
-            TranslateError::Config(format!("Invalid log level '{}': {}", config.level, e))
-        })?,
-    );
+    // RUST_LOG escape hatch: when set (and non-empty) it fully replaces the
+    // built-in two-target filter, enabling dependency-level logs (reqwest,
+    // hyper, ...) for network debugging. Unset keeps the curated default so
+    // ordinary runs don't drown in third-party noise.
+    let filter = match std::env::var("RUST_LOG") {
+        Ok(value) if !value.trim().is_empty() => EnvFilter::new(value),
+        _ => EnvFilter::new(format!("codebase_translate={}", level)).add_directive(
+            format!("translator={}", level).parse().map_err(|e| {
+                TranslateError::Config(format!("Invalid log level '{}': {}", config.level, e))
+            })?,
+        ),
+    };
 
     let format = get_format_string(config);
     match get_output_string(config) {
@@ -305,12 +313,16 @@ pub fn init(config: &LoggingConfig, project_dir: Option<&Path>) -> Result<()> {
 
 /// Initialize stdout logger
 fn init_stdout_logger(filter: EnvFilter, format: &str) -> Result<()> {
+    // ANSI colors only on an interactive terminal; redirected output (CI
+    // logs, pipes) must stay free of escape sequences.
+    let ansi = std::io::stdout().is_terminal();
     let fmt_layer: Box<dyn tracing_subscriber::Layer<_> + Send + Sync> = match format {
         "json" => Box::new(
             tracing_subscriber::fmt::layer()
                 .json()
                 .with_target(false)
                 .with_level(true)
+                .with_ansi(ansi)
                 .with_span_events(FmtSpan::NONE),
         ),
         "compact" => Box::new(
@@ -318,6 +330,7 @@ fn init_stdout_logger(filter: EnvFilter, format: &str) -> Result<()> {
                 .compact()
                 .with_target(false)
                 .with_level(true)
+                .with_ansi(ansi)
                 .with_span_events(FmtSpan::NONE),
         ),
         _ => Box::new(
@@ -325,6 +338,7 @@ fn init_stdout_logger(filter: EnvFilter, format: &str) -> Result<()> {
                 .pretty()
                 .with_target(false)
                 .with_level(true)
+                .with_ansi(ansi)
                 .with_span_events(FmtSpan::NONE),
         ),
     };
@@ -344,6 +358,9 @@ fn init_stdout_logger(filter: EnvFilter, format: &str) -> Result<()> {
 
 /// Initialize stderr logger
 fn init_stderr_logger(filter: EnvFilter, format: &str) -> Result<()> {
+    // ANSI colors only on an interactive terminal; redirected output (CI
+    // logs, pipes) must stay free of escape sequences.
+    let ansi = std::io::stderr().is_terminal();
     let fmt_layer: Box<dyn tracing_subscriber::Layer<_> + Send + Sync> = match format {
         "json" => Box::new(
             tracing_subscriber::fmt::layer()
@@ -351,6 +368,7 @@ fn init_stderr_logger(filter: EnvFilter, format: &str) -> Result<()> {
                 .with_writer(std::io::stderr)
                 .with_target(false)
                 .with_level(true)
+                .with_ansi(ansi)
                 .with_span_events(FmtSpan::NONE),
         ),
         "compact" => Box::new(
@@ -359,6 +377,7 @@ fn init_stderr_logger(filter: EnvFilter, format: &str) -> Result<()> {
                 .with_writer(std::io::stderr)
                 .with_target(false)
                 .with_level(true)
+                .with_ansi(ansi)
                 .with_span_events(FmtSpan::NONE),
         ),
         _ => Box::new(
@@ -367,6 +386,7 @@ fn init_stderr_logger(filter: EnvFilter, format: &str) -> Result<()> {
                 .with_writer(std::io::stderr)
                 .with_target(false)
                 .with_level(true)
+                .with_ansi(ansi)
                 .with_span_events(FmtSpan::NONE),
         ),
     };

@@ -136,7 +136,10 @@ fn run() -> Result<()> {
                 "No command specified. Run `translator translate <PATH>` to start a \
                  translation, or `translator --help` for usage.\n"
             );
-            Cli::command().print_help()?;
+            let _ = Cli::command().print_help();
+            // Usage error: exit non-zero so scripts and CI can detect a run
+            // that did nothing but print help.
+            std::process::exit(2);
         }
     }
 

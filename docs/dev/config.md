@@ -294,7 +294,7 @@ split_max_chars = 1000
 level = "info"
 output = "file"
 format = "pretty"
-file = "logs/translator.log"
+file = ".translator/translator.log"
 ```
 
 ### 项目配置 (`.translator.toml`)

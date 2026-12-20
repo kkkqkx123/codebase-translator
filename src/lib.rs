@@ -40,6 +40,14 @@ macro_rules! quiet_eprint {
     };
 }
 
+/// Emit a user-facing result message: stdout (visible regardless of the
+/// logging output target) plus a mirrored `info` event so runs with
+/// `logging.output = "file"` keep a complete record in the log file.
+pub fn result_message(message: &str) {
+    quiet_print!("{}", message);
+    tracing::info!("{}", message);
+}
+
 pub mod cache;
 pub mod commands;
 pub mod config;

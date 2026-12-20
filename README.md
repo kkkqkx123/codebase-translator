@@ -147,7 +147,7 @@ translator verify [PATH] [OPTIONS]
 
 ### clean
 
-清理缓存和备份文件以释放磁盘空间。
+清理缓存、备份和报告文件以释放磁盘空间。
 
 ```bash
 translator clean [OPTIONS]
@@ -156,7 +156,8 @@ translator clean [OPTIONS]
 **选项**:
 - `--cache`: 清理缓存文件
 - `--backup`: 清理备份文件
-- `--all`: 清理缓存和备份文件
+- `--reports`: 清理翻译报告文件（`.translator/report_*`）
+- `--all`: 清理缓存、备份和报告文件
 - `--older-than <DAYS>`: 只清理超过 N 天的文件
 - `--dry-run`: 预览将删除的内容
 - `--backup-dir <DIR>`: 备份目录路径（默认回退项目配置）
@@ -249,12 +250,12 @@ rate_limit = 0
 max_char_count = 5000
 split_max_chars = 1000
 
-# 日志配置
+# 日志配置（未配置 output 时默认 stderr，保证 stdout 只承载命令结果数据）
 [logging]
 level = "info"
 format = "pretty"
 output = "file"
-file = "logs/translator.log"
+file = ".translator/translator.log"   # 默认值；相对路径基于目标项目目录
 ```
 
 ### 项目配置文件

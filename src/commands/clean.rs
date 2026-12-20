@@ -6,6 +6,7 @@ use crate::{
     cache::CacheFactory,
     config::{global::GlobalConfig, project::ProjectConfig},
     core::error::Result,
+    result_message,
 };
 
 use super::Command;
@@ -18,7 +19,10 @@ pub struct CleanArgs {
     #[arg(long, help = "Clean backup files")]
     pub backup: bool,
 
-    #[arg(long, help = "Clean both cache and backup files")]
+    #[arg(long, help = "Clean translation report files (.translator/report_*)")]
+    pub reports: bool,
+
+    #[arg(long, help = "Clean cache, backup and report files")]
     pub all: bool,
 
     #[arg(long, help = "Only clean files older than N days")]
@@ -40,15 +44,20 @@ impl Command for CleanArgs {
 fn execute_clean_command(project_config: &ProjectConfig, args: &CleanArgs) -> Result<()> {
     let clean_cache = args.cache || args.all;
     let clean_backup = args.backup || args.all;
+    let clean_reports = args.reports || args.all;
 
-    if !clean_cache && !clean_backup {
-        warn!("No clean targets specified. Use --cache, --backup, or --all");
+    if !clean_cache && !clean_backup && !clean_reports {
+        // Usage hint: direct stderr write so it stays visible even in quiet
+        // mode, where warn-level events are filtered out by the log level.
+        eprintln!("No clean targets specified. Use --cache, --backup, --reports, or --all");
+        warn!("No clean targets specified. Use --cache, --backup, --reports, or --all");
         return Ok(());
     }
 
     info!(
         cache = clean_cache,
         backup = clean_backup,
+        reports = clean_reports,
         dry_run = args.dry_run,
         older_than_days = args.older_than,
         "Starting clean operation"
@@ -62,6 +71,10 @@ fn execute_clean_command(project_config: &ProjectConfig, args: &CleanArgs) -> Re
 
     if clean_backup {
         clean_backup_files(project_config, args, &current_dir)?;
+    }
+
+    if clean_reports {
+        clean_report_files(args, &current_dir)?;
     }
 
     info!("Clean operation completed");
@@ -91,9 +104,12 @@ fn clean_cache_files(
         debug!("Retrieving cache entries for dry run");
         let entries = cache.list_entries()?;
         let filtered = filter_by_age(&entries, args.older_than, current_dir)?;
-        info!("Dry run: would delete {} cache entries", filtered.len());
+        result_message(&format!(
+            "Dry run: would delete {} cache entries",
+            filtered.len()
+        ));
         for entry in filtered {
-            info!("  - {}", entry.file_path);
+            result_message(&format!("  - {}", entry.file_path));
         }
     } else if args.older_than.is_some() {
         // Selective clean: invalidate only entries whose source files are
@@ -102,19 +118,19 @@ fn clean_cache_files(
         // everything, so it is deliberately filter-aware now.
         let entries = cache.list_entries()?;
         let filtered = filter_by_age(&entries, args.older_than, current_dir)?;
-        info!(
+        debug!(
             older_than_days = args.older_than.unwrap_or(0),
             "Deleting cache entries matching the age threshold"
         );
         for entry in &filtered {
-            info!("  - {}", entry.file_path);
+            result_message(&format!("  - {}", entry.file_path));
             cache.invalidate(&entry.file_hash)?;
         }
-        info!("Deleted {} cache entries", filtered.len());
+        result_message(&format!("Deleted {} cache entries", filtered.len()));
     } else {
         debug!("Clearing cache");
         cache.clear()?;
-        info!("Cache cleared successfully");
+        result_message("Cache cleared successfully");
     }
 
     Ok(())
@@ -148,9 +164,12 @@ fn clean_backup_files(
     let filtered = filter_backup_files_by_age(&backup_files, args.older_than)?;
 
     if args.dry_run {
-        info!("Dry run: would delete {} backup files", filtered.len());
+        result_message(&format!(
+            "Dry run: would delete {} backup files",
+            filtered.len()
+        ));
         for file in &filtered {
-            info!("  - {}", file.display());
+            result_message(&format!("  - {}", file.display()));
         }
     } else {
         let mut deleted_count = 0;
@@ -161,7 +180,7 @@ fn clean_backup_files(
                 deleted_count += 1;
             }
         }
-        info!("Deleted {} backup files", deleted_count);
+        result_message(&format!("Deleted {} backup files", deleted_count));
     }
 
     Ok(())
@@ -195,6 +214,81 @@ fn find_backup_files(dir: &Path) -> Result<Vec<PathBuf>> {
     }
 
     Ok(backup_files)
+}
+
+/// Find generated report files (`report_*.txt` / `report_*.json`) in the
+/// given directory. `translate` writes reports only to the top level of
+/// `<project>/.translator`, so no recursion is needed.
+fn find_report_files(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut report_files = Vec::new();
+
+    if dir.is_dir() {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+
+            if path.is_file() {
+                let file_name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default();
+                if file_name.starts_with("report_")
+                    && (file_name.ends_with(".txt") || file_name.ends_with(".json"))
+                {
+                    report_files.push(path);
+                }
+            }
+        }
+    }
+
+    Ok(report_files)
+}
+
+/// Clean generated translation reports from `<cwd>/.translator` (the same
+/// directory `translate` writes `report_{timestamp}.txt` files to, matching
+/// `cache::util::resolve_cache_dir` Local mode). Reports are plain generated
+/// artifacts, so backup cleaning's age-filter / dry-run semantics apply.
+fn clean_report_files(args: &CleanArgs, current_dir: &Path) -> Result<()> {
+    info!("Cleaning report files...");
+
+    let report_dir = current_dir.join(".translator");
+
+    debug!(report_dir = %report_dir.display(), "Report directory");
+
+    if !report_dir.exists() {
+        result_message(&format!(
+            "Report directory does not exist: {}",
+            report_dir.display()
+        ));
+        return Ok(());
+    }
+
+    debug!("Finding report files");
+    let report_files = find_report_files(&report_dir)?;
+    debug!(found_files = report_files.len(), "Report files found");
+    let filtered = filter_backup_files_by_age(&report_files, args.older_than)?;
+
+    if args.dry_run {
+        result_message(&format!(
+            "Dry run: would delete {} report files",
+            filtered.len()
+        ));
+        for file in &filtered {
+            result_message(&format!("  - {}", file.display()));
+        }
+    } else {
+        let mut deleted_count = 0;
+        for file in filtered {
+            if let Err(e) = std::fs::remove_file(&file) {
+                warn!("Failed to delete {}: {}", file.display(), e);
+            } else {
+                deleted_count += 1;
+            }
+        }
+        result_message(&format!("Deleted {} report files", deleted_count));
+    }
+
+    Ok(())
 }
 
 /// Filter entries by the modification time of their source files.
@@ -307,6 +401,7 @@ mod tests {
         let args = CleanArgs {
             cache: false,
             backup: false,
+            reports: false,
             all: false,
             older_than: None,
             dry_run: false,
@@ -325,6 +420,7 @@ mod tests {
         let args = CleanArgs {
             cache: true,
             backup: false,
+            reports: false,
             all: false,
             older_than: Some(7),
             dry_run: true,
@@ -420,6 +516,7 @@ mod tests {
         let args = CleanArgs {
             cache: false,
             backup: false,
+            reports: false,
             all: false,
             older_than: None,
             dry_run: false,
@@ -436,6 +533,7 @@ mod tests {
         let args = CleanArgs {
             cache: true,
             backup: false,
+            reports: false,
             all: false,
             older_than: None,
             dry_run: false,
@@ -452,6 +550,7 @@ mod tests {
         let args = CleanArgs {
             cache: false,
             backup: false,
+            reports: false,
             all: true,
             older_than: None,
             dry_run: false,
@@ -470,6 +569,7 @@ mod tests {
         let args = CleanArgs {
             cache: false,
             backup: true,
+            reports: false,
             all: false,
             older_than: None,
             dry_run: false,
@@ -491,6 +591,7 @@ mod tests {
         let args = CleanArgs {
             cache: false,
             backup: true,
+            reports: false,
             all: false,
             older_than: None,
             dry_run: true,
@@ -513,6 +614,7 @@ mod tests {
         let args = CleanArgs {
             cache: true,
             backup: false,
+            reports: false,
             all: false,
             older_than: None,
             dry_run: false,
@@ -591,6 +693,7 @@ mod tests {
         let args = CleanArgs {
             cache: true,
             backup: false,
+            reports: false,
             all: false,
             older_than: Some(7),
             dry_run: false,
@@ -660,6 +763,64 @@ mod tests {
         }];
         let not_filtered = filter_by_age(&recent, Some(7), &temp_dir).expect("Failed to filter");
         assert!(not_filtered.is_empty(), "recent/missing files must be kept");
+
+        cleanup_temp_dir(&temp_dir);
+    }
+
+    /// `clean --reports` targets only generated report files and leaves other
+    /// files in `.translator` untouched; dry run must not delete anything.
+    #[test]
+    fn test_clean_report_files_dry_run_and_delete() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "translator_test_clean_reports_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("Time went backwards")
+                .as_nanos()
+        ));
+        let report_dir = temp_dir.join(".translator");
+        fs::create_dir_all(&report_dir).expect("Failed to create report dir");
+        fs::write(report_dir.join("report_20260101_000000.txt"), "report")
+            .expect("Failed to write report file");
+        fs::write(report_dir.join("cache.bin"), "cache").expect("Failed to write cache file");
+
+        let dry_run_args = CleanArgs {
+            cache: false,
+            backup: false,
+            reports: true,
+            all: false,
+            older_than: None,
+            dry_run: true,
+            backup_dir: None,
+        };
+        let result = clean_report_files(&dry_run_args, &temp_dir);
+        assert!(result.is_ok());
+        assert!(
+            report_dir.join("report_20260101_000000.txt").exists(),
+            "dry run must not delete report files"
+        );
+
+        let delete_args = CleanArgs {
+            cache: false,
+            backup: false,
+            reports: true,
+            all: false,
+            older_than: None,
+            dry_run: false,
+            backup_dir: None,
+        };
+        clean_report_files(&delete_args, &temp_dir).expect("Failed to clean reports");
+        assert!(
+            !report_dir.join("report_20260101_000000.txt").exists(),
+            "report file must be deleted"
+        );
+        assert!(
+            report_dir.join("cache.bin").exists(),
+            "non-report files must stay"
+        );
 
         cleanup_temp_dir(&temp_dir);
     }

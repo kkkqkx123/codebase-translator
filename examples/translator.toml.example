@@ -114,8 +114,10 @@ max_char_count = 0          # 每个请求的最大字符数（0 表示不限制
 split_max_chars = 1000      # 分割块的最大字符数
 
 # 日志配置
+# 未配置 output 时默认 stderr：stdout 保留给命令结果数据（统计、报告、
+# dry-run 预览），日志走 stderr，重定向/管道时互不污染
 [logging]
 level = "info"               # 日志级别：trace, debug, info, warn, error
 format = "pretty"            # 日志格式：pretty, json, compact
 output = "file"              # 输出目标：stdout, stderr, file
-file = "logs/translator.log"  # 日志文件路径（当 output 为 file 时）
+file = ".translator/translator.log"  # 默认值；相对路径基于目标项目目录

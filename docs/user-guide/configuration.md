@@ -69,7 +69,7 @@ max_retries = 3
 level = "info"
 format = "pretty"
 output = "file"
-file = "logs/translator.log"
+file = ".translator/translator.log"
 ```
 
 ### 项目配置文件 (.translator.toml)

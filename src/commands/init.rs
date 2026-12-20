@@ -4,6 +4,7 @@ use tracing::{debug, info};
 use crate::{
     config::{global::GlobalConfig, loader::ConfigLoader, project::ProjectConfig},
     core::error::{Result, TranslateError},
+    result_message,
 };
 
 use super::Command;
@@ -42,8 +43,11 @@ fn init_global_config(_loader: &ConfigLoader, force: bool) -> Result<()> {
 
     if let Some(ref path) = existing_config {
         if !force {
-            info!("Global config already exists at: {}", path.display());
-            info!("Use --force to overwrite");
+            result_message(&format!(
+                "Global config already exists at: {}",
+                path.display()
+            ));
+            result_message("Use --force to overwrite");
             return Ok(());
         }
         debug!("Overwriting existing global config");
@@ -62,8 +66,11 @@ fn init_global_config(_loader: &ConfigLoader, force: bool) -> Result<()> {
     debug!(config_path = %config_path.display(), "Config path");
 
     if config_path.exists() && !force {
-        info!("Global config already exists at: {}", config_path.display());
-        info!("Use --force to overwrite");
+        result_message(&format!(
+            "Global config already exists at: {}",
+            config_path.display()
+        ));
+        result_message("Use --force to overwrite");
         return Ok(());
     }
 
@@ -82,7 +89,10 @@ fn init_global_config(_loader: &ConfigLoader, force: bool) -> Result<()> {
     debug!("Writing configuration file");
     std::fs::write(&config_path, content)?;
 
-    info!("Created global config at: {}", config_path.display());
+    result_message(&format!(
+        "Created global config at: {}",
+        config_path.display()
+    ));
     Ok(())
 }
 
@@ -93,11 +103,11 @@ fn init_project_config(loader: &ConfigLoader, force: bool) -> Result<()> {
     debug!(config_path = %config_path.display(), "Project config path");
 
     if config_path.exists() && !force {
-        info!(
+        result_message(&format!(
             "Project config already exists at: {}",
             config_path.display()
-        );
-        info!("Use --force to overwrite");
+        ));
+        result_message("Use --force to overwrite");
         return Ok(());
     }
 
@@ -105,6 +115,9 @@ fn init_project_config(loader: &ConfigLoader, force: bool) -> Result<()> {
     debug!("Creating default project configuration");
     loader.save_project(&config, &config_path)?;
 
-    info!("Created project config at: {}", config_path.display());
+    result_message(&format!(
+        "Created project config at: {}",
+        config_path.display()
+    ));
     Ok(())
 }
